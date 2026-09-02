@@ -14,7 +14,7 @@ const PUBLIC_DIR = path.join(ROOT, "public");
 const DATA_DIR = process.env.ALNAWAA_DATA_DIR ? path.resolve(process.env.ALNAWAA_DATA_DIR) : path.join(ROOT, "data");
 const DB_PATH = path.join(DATA_DIR, "database.json");
 const SESSION_COOKIE = "alnawaa_session";
-const CURRENT_SCHEMA_VERSION = 6;
+const CURRENT_SCHEMA_VERSION = 8;
 const sessions = new Map();
 let activeStorage = { kind: "json" };
 
@@ -62,6 +62,7 @@ const featureCatalog = [
   { key: "purchases", label: "Purchases", permissions: ["purchases"] },
   { key: "suppliers", label: "Suppliers", permissions: ["partners", "purchases"] },
   { key: "customers", label: "Customers", permissions: ["partners", "sales"] },
+  { key: "medicalReps", label: "Medical Reps", permissions: ["partners"] },
   { key: "partners", label: "Partners", permissions: ["partners"] },
   { key: "users", label: "Users", permissions: ["all"] },
   { key: "reports", label: "Reports", permissions: ["reports", "viewProfitReports"] },
@@ -320,6 +321,76 @@ async function handleApi(request, response, url) {
     const customer = deleteCustomer(decodeURIComponent(customerMatch[1]), currentUser);
     await saveDatabase(db);
     sendJson(response, 200, { customer });
+    return;
+  }
+
+  if (url.pathname === "/api/medical-reps" && request.method === "GET") {
+    requirePermission(currentUser, "partners");
+    requireFeature(currentUser, "medicalReps");
+    sendJson(response, 200, { medicalReps: db.medicalReps });
+    return;
+  }
+
+  if (url.pathname === "/api/medical-reps" && request.method === "POST") {
+    requirePermission(currentUser, "partners");
+    requireFeature(currentUser, "medicalReps");
+    const body = await readJsonBody(request);
+    const customerIds = validatedMedicalRepCustomerIds(body.customerIds || []);
+    const medicalRep = normalizeMedicalRep(body);
+    db.medicalReps.push(medicalRep);
+    assignCustomersToMedicalRep(medicalRep.id, customerIds);
+    addAudit(currentUser, "medical-rep:create", medicalRep.name);
+    await saveDatabase(db);
+    sendJson(response, 201, { medicalRep });
+    return;
+  }
+
+  const medicalRepCustomerMatch = url.pathname.match(/^\/api\/medical-reps\/([^/]+)\/customers\/([^/]+)$/);
+  if (medicalRepCustomerMatch && request.method === "POST") {
+    requirePermission(currentUser, "partners");
+    requireFeature(currentUser, "medicalReps");
+    const medicalRep = requireMedicalRep(decodeURIComponent(medicalRepCustomerMatch[1]));
+    const customer = requireCustomer(decodeURIComponent(medicalRepCustomerMatch[2]));
+    customer.medicalRepId = medicalRep.id;
+    addAudit(currentUser, "medical-rep:assign-customer", `${medicalRep.name}: ${customer.name}`);
+    await saveDatabase(db);
+    sendJson(response, 200, { medicalRep, customer });
+    return;
+  }
+
+  if (medicalRepCustomerMatch && request.method === "DELETE") {
+    requirePermission(currentUser, "partners");
+    requireFeature(currentUser, "medicalReps");
+    const medicalRep = requireMedicalRep(decodeURIComponent(medicalRepCustomerMatch[1]));
+    const customer = requireCustomer(decodeURIComponent(medicalRepCustomerMatch[2]));
+    if (customer.medicalRepId === medicalRep.id) customer.medicalRepId = "";
+    addAudit(currentUser, "medical-rep:remove-customer", `${medicalRep.name}: ${customer.name}`);
+    await saveDatabase(db);
+    sendJson(response, 200, { medicalRep, customer });
+    return;
+  }
+
+  const medicalRepMatch = url.pathname.match(/^\/api\/medical-reps\/([^/]+)$/);
+  if (medicalRepMatch && request.method === "PUT") {
+    requirePermission(currentUser, "partners");
+    requireFeature(currentUser, "medicalReps");
+    const medicalRep = requireMedicalRep(decodeURIComponent(medicalRepMatch[1]));
+    const body = await readJsonBody(request);
+    const customerIds = Array.isArray(body.customerIds) ? validatedMedicalRepCustomerIds(body.customerIds) : null;
+    Object.assign(medicalRep, normalizeMedicalRep(body, medicalRep));
+    if (customerIds) assignCustomersToMedicalRep(medicalRep.id, customerIds);
+    addAudit(currentUser, "medical-rep:update", medicalRep.name);
+    await saveDatabase(db);
+    sendJson(response, 200, { medicalRep });
+    return;
+  }
+
+  if (medicalRepMatch && request.method === "DELETE") {
+    requirePermission(currentUser, "partners");
+    requireFeature(currentUser, "medicalReps");
+    const medicalRep = deleteMedicalRep(decodeURIComponent(medicalRepMatch[1]), currentUser);
+    await saveDatabase(db);
+    sendJson(response, 200, { medicalRep });
     return;
   }
 
@@ -755,6 +826,16 @@ async function handleApi(request, response, url) {
   }
 
   const bankAccountMatch = url.pathname.match(/^\/api\/bank-accounts\/([^/]+)$/);
+  if (bankAccountMatch && request.method === "PATCH") {
+    requirePermission(currentUser, "manageBankAccounts");
+    requireFeature(currentUser, "banking");
+    const body = await readJsonBody(request);
+    const account = updateBankAccount(decodeURIComponent(bankAccountMatch[1]), body, currentUser);
+    await saveDatabase(db);
+    sendJson(response, 200, { account });
+    return;
+  }
+
   if (bankAccountMatch && request.method === "DELETE") {
     requirePermission(currentUser, "manageBankAccounts");
     requireFeature(currentUser, "banking");
@@ -979,6 +1060,7 @@ function initialDatabase() {
     featureVisibility: defaultFeatureVisibility(),
     suppliers: [],
     customers: [],
+    medicalReps: [],
     partners: [],
     partnerProductLinks: [],
     medicines: [],
@@ -1035,6 +1117,7 @@ function migrateDatabase(source) {
   for (const key of [
     "suppliers",
     "customers",
+    "medicalReps",
     "partners",
     "partnerProductLinks",
     "medicines",
@@ -1076,6 +1159,12 @@ function migrateDatabase(source) {
     customer.address = customer.address || "";
     customer.creditLimit = moneyNumber(customer.creditLimit) ?? 0;
     customer.createdAt = customer.createdAt || new Date().toISOString();
+  }
+
+  for (const medicalRep of dbToMigrate.medicalReps) normalizeMedicalRepRecord(medicalRep);
+  const medicalRepIds = new Set(dbToMigrate.medicalReps.map((medicalRep) => medicalRep.id));
+  for (const customer of dbToMigrate.customers) {
+    customer.medicalRepId = medicalRepIds.has(cleanText(customer.medicalRepId)) ? cleanText(customer.medicalRepId) : "";
   }
 
   for (const partner of dbToMigrate.partners) {
@@ -1202,9 +1291,12 @@ function migrateDatabase(source) {
 
   for (const account of dbToMigrate.bankAccounts) {
     account.openingBalance = moneyNumber(account.openingBalance) ?? 0;
-    account.currentBalance = moneyNumber(account.currentBalance) ?? account.openingBalance;
+    account.currentBalance = signedMoneyNumber(account.currentBalance) ?? account.openingBalance;
     account.totalDeposits = moneyNumber(account.totalDeposits) ?? 0;
     account.totalWithdrawals = moneyNumber(account.totalWithdrawals) ?? 0;
+    account.depositAdjustment = signedMoneyNumber(account.depositAdjustment) ?? 0;
+    account.withdrawalAdjustment = signedMoneyNumber(account.withdrawalAdjustment) ?? 0;
+    account.balanceAdjustment = signedMoneyNumber(account.balanceAdjustment) ?? 0;
     account.active = account.active !== false;
   }
 
@@ -1255,6 +1347,9 @@ function accountSeed(id, name, type, openingBalance, createdAt) {
     currentBalance: openingBalance,
     totalDeposits: 0,
     totalWithdrawals: 0,
+    depositAdjustment: 0,
+    withdrawalAdjustment: 0,
+    balanceAdjustment: 0,
     active: true,
     createdAt,
   };
@@ -1359,6 +1454,18 @@ function deleteCustomer(customerId, currentUser) {
   db.customers.splice(index, 1);
   addAudit(currentUser, "customer:delete", customer.name);
   return customer;
+}
+
+function deleteMedicalRep(medicalRepId, currentUser) {
+  const index = db.medicalReps.findIndex((item) => item.id === medicalRepId);
+  if (index === -1) throwError("Medical rep not found", 404);
+  const medicalRep = db.medicalReps[index];
+  for (const customer of db.customers) {
+    if (customer.medicalRepId === medicalRep.id) customer.medicalRepId = "";
+  }
+  db.medicalReps.splice(index, 1);
+  addAudit(currentUser, "medical-rep:delete", medicalRep.name);
+  return medicalRep;
 }
 
 function deleteProfitPartner(partnerId, currentUser) {
@@ -2155,12 +2262,37 @@ function createBankAccount(body, currentUser) {
     currentBalance: 0,
     totalDeposits: 0,
     totalWithdrawals: 0,
+    depositAdjustment: 0,
+    withdrawalAdjustment: 0,
+    balanceAdjustment: 0,
     active: true,
     createdAt: new Date().toISOString(),
   };
   db.bankAccounts.push(account);
   updateAccountBalances(db);
   addAudit(currentUser, "bank-account:create", account.name);
+  return account;
+}
+
+function updateBankAccount(accountId, body, currentUser) {
+  const account = db.bankAccounts.find((item) => item.id === accountId);
+  if (!account) throwError("Bank account not found", 404);
+  const openingBalance = moneyNumber(body.openingBalance);
+  const totalDeposits = moneyNumber(body.totalDeposits);
+  const totalWithdrawals = moneyNumber(body.totalWithdrawals);
+  const currentBalance = signedMoneyNumber(body.currentBalance);
+  if (openingBalance === null || totalDeposits === null || totalWithdrawals === null || currentBalance === null) {
+    throwError("Enter valid financial values. Deposits and withdrawals cannot be negative.", 400);
+  }
+
+  const transactionTotals = accountTransactionTotals(db, account.id);
+  account.openingBalance = openingBalance;
+  account.depositAdjustment = roundMoney(totalDeposits - transactionTotals.deposits);
+  account.withdrawalAdjustment = roundMoney(totalWithdrawals - transactionTotals.withdrawals);
+  account.balanceAdjustment = roundMoney(currentBalance - (openingBalance + totalDeposits - totalWithdrawals));
+  account.updatedAt = new Date().toISOString();
+  updateAccountBalances(db);
+  addAudit(currentUser, "bank-account:update-financials", account.name);
   return account;
 }
 
@@ -2267,13 +2399,22 @@ function reverseAccountTransaction(transactionId) {
 function updateAccountBalances(source) {
   if (!source.bankAccounts) return;
   for (const account of source.bankAccounts) {
-    const transactions = (source.accountTransactions || []).filter((item) => item.accountId === account.id && !item.reversed);
-    const deposits = transactions.filter((item) => item.amount > 0).reduce((sum, item) => sum + item.amount, 0);
-    const withdrawals = transactions.filter((item) => item.amount < 0).reduce((sum, item) => sum + Math.abs(item.amount), 0);
+    const transactionTotals = accountTransactionTotals(source, account.id);
+    const deposits = Math.max(transactionTotals.deposits + (signedMoneyNumber(account.depositAdjustment) ?? 0), 0);
+    const withdrawals = Math.max(transactionTotals.withdrawals + (signedMoneyNumber(account.withdrawalAdjustment) ?? 0), 0);
+    const balanceAdjustment = signedMoneyNumber(account.balanceAdjustment) ?? 0;
     account.totalDeposits = roundMoney(deposits);
     account.totalWithdrawals = roundMoney(withdrawals);
-    account.currentBalance = roundMoney((account.openingBalance || 0) + deposits - withdrawals);
+    account.currentBalance = roundMoney((account.openingBalance || 0) + deposits - withdrawals + balanceAdjustment);
   }
+}
+
+function accountTransactionTotals(source, accountId) {
+  const transactions = (source.accountTransactions || []).filter((item) => item.accountId === accountId && !item.reversed);
+  return {
+    deposits: roundMoney(transactions.filter((item) => item.amount > 0).reduce((sum, item) => sum + item.amount, 0)),
+    withdrawals: roundMoney(transactions.filter((item) => item.amount < 0).reduce((sum, item) => sum + Math.abs(item.amount), 0)),
+  };
 }
 
 function recalculateSalePaymentStatus(sale, source = db) {
@@ -2385,8 +2526,64 @@ function normalizePartner(body, prefix, existing = {}) {
     address: cleanText(body.address || ""),
     createdAt: existing.createdAt || new Date().toISOString(),
   };
-  if (prefix === "customer") partner.creditLimit = moneyNumber(body.creditLimit) ?? 0;
+  if (prefix === "customer") {
+    partner.creditLimit = moneyNumber(body.creditLimit) ?? 0;
+    const medicalRepId = cleanText(body.medicalRepId ?? existing.medicalRepId ?? "");
+    if (medicalRepId && !db.medicalReps.some((medicalRep) => medicalRep.id === medicalRepId)) {
+      throwError("Selected medical rep was not found", 400);
+    }
+    partner.medicalRepId = medicalRepId;
+  }
   return partner;
+}
+
+function normalizeMedicalRep(body, existing = {}) {
+  const name = cleanText(body.name ?? existing.name ?? "");
+  if (!name) throwError("Medical rep name is required", 400);
+  return normalizeMedicalRepRecord({
+    id: existing.id || newId("mrep"),
+    name,
+    phone: cleanText(body.phone ?? existing.phone ?? ""),
+    territory: cleanText(body.territory ?? existing.territory ?? ""),
+    createdAt: existing.createdAt || new Date().toISOString(),
+  });
+}
+
+function normalizeMedicalRepRecord(medicalRep) {
+  medicalRep.id = cleanText(medicalRep.id) || newId("mrep");
+  medicalRep.name = cleanText(medicalRep.name || "Unnamed Medical Rep");
+  medicalRep.phone = cleanText(medicalRep.phone || "");
+  medicalRep.territory = cleanText(medicalRep.territory || medicalRep.area || "");
+  medicalRep.createdAt = medicalRep.createdAt || new Date().toISOString();
+  delete medicalRep.area;
+  return medicalRep;
+}
+
+function assignCustomersToMedicalRep(medicalRepId, customerIds) {
+  const requested = new Set(validatedMedicalRepCustomerIds(customerIds));
+  for (const customer of db.customers) {
+    if (customer.medicalRepId === medicalRepId && !requested.has(customer.id)) customer.medicalRepId = "";
+    if (requested.has(customer.id)) customer.medicalRepId = medicalRepId;
+  }
+}
+
+function validatedMedicalRepCustomerIds(customerIds) {
+  const requestedIds = [...new Set((Array.isArray(customerIds) ? customerIds : []).map(cleanText).filter(Boolean))];
+  const missingId = requestedIds.find((customerId) => !db.customers.some((customer) => customer.id === customerId));
+  if (missingId) throwError("One or more selected customers were not found", 400);
+  return requestedIds;
+}
+
+function requireMedicalRep(medicalRepId) {
+  const medicalRep = db.medicalReps.find((item) => item.id === cleanText(medicalRepId));
+  if (!medicalRep) throwError("Medical rep not found", 404);
+  return medicalRep;
+}
+
+function requireCustomer(customerId) {
+  const customer = db.customers.find((item) => item.id === cleanText(customerId));
+  if (!customer) throwError("Customer not found", 404);
+  return customer;
 }
 
 function normalizeProfitPartner(body, existing = {}) {
@@ -2587,6 +2784,7 @@ function sanitizeDatabase(source, user) {
     availableFeatures,
     suppliers: source.suppliers,
     customers: source.customers,
+    medicalReps: canAccessFeature(user, "medicalReps", source) ? source.medicalReps : [],
     partners: canViewPartners ? source.partners : [],
     partnerProductLinks: canViewPartners ? source.partnerProductLinks : [],
     vendors: canViewExpenses ? source.vendors : [],
@@ -2724,6 +2922,12 @@ function percentageNumber(value) {
 function moneyNumber(value) {
   const number = Number(value);
   if (!Number.isFinite(number) || number < 0) return null;
+  return roundMoney(number);
+}
+
+function signedMoneyNumber(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return null;
   return roundMoney(number);
 }
 

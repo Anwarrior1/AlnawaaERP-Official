@@ -50,6 +50,7 @@
           <button class="nav-item" type="button" data-view="purchases">Purchases</button>
           <button class="nav-item" type="button" data-view="suppliers">Suppliers</button>
           <button class="nav-item" type="button" data-view="customers">Customers</button>
+          <button class="nav-item" type="button" data-view="medicalReps">Medical Reps</button>
           <button class="nav-item" type="button" data-view="partners">Partners</button>
           <button class="nav-item" type="button" data-view="reports">Reports</button>
           <button class="nav-item" type="button" data-view="accounting">Accounting</button>
@@ -69,7 +70,7 @@
       <main class="workspace">
         <header class="topbar">
           <div>
-            <p class="eyebrow">alnawaa medical group</p>
+            <p id="dashboardCompanyName" class="eyebrow dashboard-company-name hidden">Alnawaa Medical Group</p>
             <h2 id="viewTitle">Dashboard</h2>
           </div>
           <div class="topbar-actions">
@@ -553,6 +554,7 @@
                 <label>Email<input id="customerEmail" type="email" placeholder="customer@example.com"></label>
                 <label>Address<input id="customerAddress" placeholder="Benghazi"></label>
                 <label>Credit limit<input id="customerCreditLimit" type="number" min="0" step="0.001" value="0"></label>
+                <label>Medical Rep<select id="customerMedicalRep"></select></label>
                 <div class="button-row full-span">
                   <button class="button primary" id="customerSubmitButton" type="submit">Save customer</button>
                   <button class="button ghost hidden" id="cancelCustomerEdit" type="button">Cancel edit</button>
@@ -562,6 +564,74 @@
             <section class="panel">
               <div class="panel-header"><h3>Customers</h3></div>
               <div class="entity-grid" id="customerCards"></div>
+            </section>
+          </div>
+        </section>
+
+        <section class="view" id="medicalRepsView">
+          <div id="medicalRepsListView" class="partners-list-view">
+            <section class="panel partners-toolbar">
+              <div>
+                <h3>Medical Reps</h3>
+                <span class="subtle">Manage representatives and their assigned customers.</span>
+              </div>
+              <div class="partners-toolbar-actions">
+                <label class="panel-search medical-rep-search">
+                  <input id="medicalRepSearch" type="search" aria-label="Search medical reps" placeholder="Rep, customer, or territory">
+                </label>
+                <button class="button primary" id="openMedicalRepForm" type="button">+ Add Medical Rep</button>
+              </div>
+            </section>
+
+            <section class="panel partner-form-panel hidden" id="medicalRepFormPanel">
+              <div class="panel-header">
+                <div>
+                  <h3 id="medicalRepFormTitle">Add Medical Rep</h3>
+                  <span class="subtle">Select existing customers to assign them to this representative.</span>
+                </div>
+              </div>
+              <form id="medicalRepForm" class="form-grid">
+                <input id="medicalRepId" type="hidden">
+                <label>Rep name<input id="medicalRepName" required placeholder="Representative name"></label>
+                <label>Phone number<input id="medicalRepPhone" type="tel" placeholder="+218..."></label>
+                <label class="full-span">Area / Territory<input id="medicalRepTerritory" placeholder="Tripoli, Benghazi..."></label>
+                <div class="full-span customer-assignment-section">
+                  <h3 class="customer-assignment-heading" id="medicalRepCustomersHeading">Assigned customers</h3>
+                  <fieldset class="customer-assignment-fieldset" aria-labelledby="medicalRepCustomersHeading">
+                    <div id="medicalRepCustomerChoices" class="customer-assignment-list"></div>
+                  </fieldset>
+                </div>
+                <div class="button-row full-span">
+                  <button class="button primary" id="medicalRepSubmitButton" type="submit">Save Medical Rep</button>
+                  <button class="button ghost" id="cancelMedicalRepEdit" type="button">Cancel</button>
+                </div>
+              </form>
+            </section>
+
+            <section class="panel">
+              <div class="table-wrap">
+                <table class="medical-reps-table">
+                  <thead>
+                    <tr>
+                      <th>Rep name</th>
+                      <th>Area / Territory</th>
+                      <th>Phone</th>
+                      <th>Assigned customers</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="medicalRepTable"></tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+
+          <div id="medicalRepDetailsView" class="partner-details-view hidden">
+            <section class="panel partner-detail-shell">
+              <div class="partner-detail-topbar">
+                <button class="button ghost" id="backToMedicalReps" type="button">Back to Medical Reps</button>
+              </div>
+              <div id="medicalRepDetail"></div>
             </section>
           </div>
         </section>
@@ -1190,6 +1260,23 @@
         <div class="dialog-actions full-span">
           <button class="button ghost" id="cancelBonusReportEdit" type="button">Cancel</button>
           <button class="button primary" type="submit">Save Bonus</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="bankAccountEditDialog" class="account-edit-dialog">
+      <div class="dialog-header">
+        <h3>Edit Account</h3>
+        <button class="icon-button" id="closeBankAccountEditDialog" type="button" aria-label="Close account editor">x</button>
+      </div>
+      <form id="bankAccountEditForm" class="dialog-form form-grid">
+        <label>Opening balance<input id="bankAccountEditOpening" type="number" min="0" step="0.001" required></label>
+        <label>Deposits<input id="bankAccountEditDeposits" type="number" min="0" step="0.001" required></label>
+        <label>Withdrawals<input id="bankAccountEditWithdrawals" type="number" min="0" step="0.001" required></label>
+        <label>Current balance<input id="bankAccountEditCurrent" type="number" step="0.001" required></label>
+        <div class="dialog-actions full-span">
+          <button class="button ghost" id="cancelBankAccountEdit" type="button">Cancel</button>
+          <button class="button primary" type="submit">Save Changes</button>
         </div>
       </form>
     </dialog>

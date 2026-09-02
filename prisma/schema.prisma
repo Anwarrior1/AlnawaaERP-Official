@@ -110,10 +110,27 @@ model Customer {
   email            String?
   address          String?
   creditLimit      Decimal           @default(0) @db.Decimal(14, 3)
+  medicalRepId     String?
+  medicalRep       MedicalRep?       @relation(fields: [medicalRepId], references: [id], onDelete: SetNull)
   createdAt        DateTime
   sales            Sale[]
   customerPayments CustomerPayment[]
   deliveryReceipts DeliveryReceipt[]
+
+  @@index([medicalRepId])
+}
+
+model MedicalRep {
+  id        String     @id
+  sortOrder Int        @default(0)
+  name      String
+  phone     String?
+  territory String?
+  createdAt DateTime
+  customers Customer[]
+
+  @@index([name])
+  @@index([territory])
 }
 
 model Vendor {
@@ -474,6 +491,9 @@ model BankAccount {
   currentBalance            Decimal              @db.Decimal(14, 3)
   totalDeposits             Decimal              @db.Decimal(14, 3)
   totalWithdrawals          Decimal              @db.Decimal(14, 3)
+  depositAdjustment         Decimal              @default(0) @db.Decimal(14, 3)
+  withdrawalAdjustment      Decimal              @default(0) @db.Decimal(14, 3)
+  balanceAdjustment         Decimal              @default(0) @db.Decimal(14, 3)
   active                    Boolean              @default(true)
   createdAt                 DateTime
   transactions              AccountTransaction[]

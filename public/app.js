@@ -10,6 +10,10 @@ let selectedPartnerId = null;
 let editingPartnerLinkId = null;
 let editingBonusRecord = null;
 let editingSaleId = null;
+let editingBankAccountId = null;
+let selectedMedicalRepId = null;
+let medicalRepFormOpen = false;
+let medicalRepDetailsOpen = false;
 let debtFilter = "all";
 let selectedImportFile = null;
 let saleItemRows = [];
@@ -31,6 +35,7 @@ let customerDebtsRenderDate = "";
 const translations = {
   ar: {
     "alnawaa medical group": "مجموعة النوى الطبية",
+    "Alnawaa Medical Group": "مجموعة النوى الطبية",
     Search: "بحث",
     Export: "تصدير",
     Logout: "تسجيل الخروج",
@@ -42,6 +47,18 @@ const translations = {
     Purchases: "المشتريات",
     Suppliers: "الموردون",
     Customers: "العملاء",
+    "Medical Reps": "المندوبين",
+    "Medical Rep": "المندوب",
+    "Add Medical Rep": "إضافة مندوب",
+    "Edit Medical Rep": "تعديل المندوب",
+    "Rep name": "اسم المندوب",
+    "Phone number": "رقم الهاتف",
+    "Area / Territory": "المنطقة / النطاق",
+    "Assigned customers": "العملاء المعيّنون",
+    "Search medical reps": "البحث عن المندوبين",
+    Unassigned: "غير محدد",
+    "Manage representatives and their assigned customers.": "إدارة المندوبين والعملاء المعيّنين لهم.",
+    "Select existing customers to assign them to this representative.": "اختر العملاء الحاليين لتعيينهم لهذا المندوب.",
     Users: "المستخدمون",
     Reports: "التقارير",
     Accounting: "المحاسبة",
@@ -121,6 +138,7 @@ const iconPaths = {
   purchases: '<path d="M16 16V8a2 2 0 0 0-2-2h-2"></path><path d="M8 16V8a2 2 0 0 1 2-2h2"></path><path d="M3 16h18v4H3z"></path><path d="M7 16v-4h10v4"></path>',
   suppliers: '<path d="M3 21h18"></path><path d="M5 21V7l8-4v18"></path><path d="M19 21V11l-6-4"></path><path d="M9 9h1"></path><path d="M9 13h1"></path><path d="M9 17h1"></path>',
   customers: '<path d="M16 21v-2a4 4 0 0 0-8 0v2"></path><circle cx="12" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path>',
+  medicalReps: '<circle cx="9" cy="7" r="4"></circle><path d="M2 21a7 7 0 0 1 14 0"></path><path d="M19 8v6"></path><path d="M16 11h6"></path>',
   users: '<path d="M16 21v-2a4 4 0 0 0-8 0v2"></path><circle cx="12" cy="7" r="4"></circle><path d="m19 8 2 2 2-4"></path>',
   reports: '<path d="M3 3v18h18"></path><path d="M7 15v3"></path><path d="M12 10v8"></path><path d="M17 6v12"></path>',
   accounting: '<path d="M12 2v20"></path><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7H14a3.5 3.5 0 0 1 0 7H6"></path>',
@@ -148,7 +166,9 @@ const iconPaths = {
   card: '<rect x="2" y="5" width="20" height="14" rx="2"></rect><path d="M2 10h20"></path><path d="M6 15h2"></path><path d="M10 15h4"></path>',
   clock: '<circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path>',
   hash: '<path d="M4 9h16"></path><path d="M4 15h16"></path><path d="M10 3 8 21"></path><path d="m16 3-2 18"></path>',
+  eye: '<path d="M2.06 12.35a1 1 0 0 1 0-.7C3.74 7.7 7.55 5 12 5s8.26 2.7 9.94 6.65a1 1 0 0 1 0 .7C20.26 16.3 16.45 19 12 19s-8.26-2.7-9.94-6.65Z"></path><circle cx="12" cy="12" r="3"></circle>',
   pen: '<path d="M12 20h9"></path><path d="m16.5 3.5 4 4L8 20l-5 1 1-5 12.5-12.5Z"></path>',
+  pencilLine: '<path d="M13.5 6.5l4 4"></path><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4Z"></path>',
   trash: '<path d="M3 6h18"></path><path d="M8 6V4h8v2"></path><path d="M19 6l-1 15H6L5 6"></path><path d="M10 11v5"></path><path d="M14 11v5"></path>',
   phone: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.4 19.4 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.5c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2.1Z"></path>',
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="m3 7 9 6 9-6"></path>',
@@ -158,6 +178,10 @@ const iconPaths = {
 function iconSvg(name) {
   const path = iconPaths[name] || iconPaths.dashboard;
   return `<svg class="app-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${path}</svg>`;
+}
+
+function filledBellSvg() {
+  return `<svg class="app-icon" aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a6 6 0 0 0-6 6v3.6c0 1.5-.5 2.9-1.5 4L3 17.5c-.5.6-.1 1.5.7 1.5h16.6c.8 0 1.2-.9.7-1.5l-1.5-1.9c-1-1.1-1.5-2.5-1.5-4V8a6 6 0 0 0-6-6Zm-1.9 19a2 2 0 0 0 3.8 0h-3.8Z"></path></svg>`;
 }
 
 const currency = new Intl.NumberFormat("en-US", {
@@ -191,6 +215,10 @@ const elements = {
   purchaseTable: document.getElementById("purchaseTable"),
   supplierCards: document.getElementById("supplierCards"),
   customerCards: document.getElementById("customerCards"),
+  medicalRepTable: document.getElementById("medicalRepTable"),
+  medicalRepDetail: document.getElementById("medicalRepDetail"),
+  medicalRepsListView: document.getElementById("medicalRepsListView"),
+  medicalRepDetailsView: document.getElementById("medicalRepDetailsView"),
   partnerCards: document.getElementById("partnerCards"),
   partnerDetail: document.getElementById("partnerDetail"),
   partnersListView: document.getElementById("partnersListView"),
@@ -224,6 +252,7 @@ const elements = {
   supplierPaymentDialog: document.getElementById("supplierPaymentDialog"),
   deliveryDialog: document.getElementById("deliveryDialog"),
   bonusReportEditDialog: document.getElementById("bonusReportEditDialog"),
+  bankAccountEditDialog: document.getElementById("bankAccountEditDialog"),
   quickVendorDialog: document.getElementById("quickVendorDialog"),
   documentDialog: document.getElementById("documentDialog"),
   documentTitle: document.getElementById("documentTitle"),
@@ -403,7 +432,7 @@ function setUserMenuOpen(open) {
 function translateStaticText() {
   const textMap = [
     [".brand-row p", "alnawaa medical group"],
-    [".eyebrow", "alnawaa medical group"],
+    [".eyebrow", "Alnawaa Medical Group"],
     [".search-field span", "Search"],
     ["#downloadBackup", "Download backup"],
     ["#resetDemo", "Reset empty system"],
@@ -558,6 +587,8 @@ function bindBaseEvents() {
   document.getElementById("closeDeliveryDialog").addEventListener("click", () => elements.deliveryDialog.close());
   document.getElementById("closeBonusReportEditDialog").addEventListener("click", closeBonusReportEditor);
   document.getElementById("cancelBonusReportEdit").addEventListener("click", closeBonusReportEditor);
+  document.getElementById("closeBankAccountEditDialog").addEventListener("click", closeBankAccountEditor);
+  document.getElementById("cancelBankAccountEdit").addEventListener("click", closeBankAccountEditor);
   document.getElementById("closeDocumentDialog").addEventListener("click", () => elements.documentDialog.close());
   document.getElementById("closeReceiptDialog").addEventListener("click", () => elements.receiptDialog.close());
   document.getElementById("printDocument").addEventListener("click", printCurrentDocument);
@@ -614,6 +645,11 @@ function bindBaseEvents() {
   document.getElementById("supplierForm").addEventListener("submit", saveSupplier);
   document.getElementById("customerForm").addEventListener("submit", saveCustomer);
   document.getElementById("cancelCustomerEdit").addEventListener("click", resetCustomerForm);
+  document.getElementById("medicalRepForm")?.addEventListener("submit", saveMedicalRep);
+  document.getElementById("openMedicalRepForm")?.addEventListener("click", openMedicalRepForm);
+  document.getElementById("cancelMedicalRepEdit")?.addEventListener("click", resetMedicalRepForm);
+  document.getElementById("backToMedicalReps")?.addEventListener("click", closeMedicalRepDetails);
+  document.getElementById("medicalRepSearch")?.addEventListener("input", renderMedicalReps);
   document.getElementById("partnerForm")?.addEventListener("submit", savePartner);
   document.getElementById("cancelPartnerEdit")?.addEventListener("click", () => {
     resetPartnerForm();
@@ -628,6 +664,7 @@ function bindBaseEvents() {
   document.getElementById("supplierPaymentForm").addEventListener("submit", saveSupplierPayment);
   document.getElementById("deliveryForm").addEventListener("submit", saveDeliveryReceipt);
   document.getElementById("bonusReportEditForm").addEventListener("submit", saveBonusReportEdit);
+  document.getElementById("bankAccountEditForm").addEventListener("submit", saveBankAccountEdit);
   document.getElementById("bonusEditInvoice").addEventListener("change", syncBonusEditorFromInvoice);
   document.getElementById("expenseForm").addEventListener("submit", saveExpense);
   document.getElementById("vendorExpenseForm").addEventListener("submit", saveVendorExpense);
@@ -769,6 +806,8 @@ function setView(viewName) {
   document.querySelectorAll(".nav-item").forEach((button) => {
     button.classList.toggle("active", button.dataset.view === viewName);
   });
+  document.getElementById("dashboardCompanyName")?.classList.toggle("hidden", viewName !== "dashboard");
+  elements.search.closest(".search-field")?.classList.toggle("hidden", viewName === "dashboard");
   elements.viewTitle.textContent = t(featureLabel(viewName));
   render();
 }
@@ -786,6 +825,7 @@ function render() {
   renderPurchases();
   renderSuppliers();
   renderCustomers();
+  renderMedicalReps();
   renderPartners();
   renderUsers();
   renderReports();
@@ -944,6 +984,7 @@ function hydrateSelects() {
   setSelectOptions("medicineSupplier", supplierOptions);
   setSelectOptions("purchaseSupplier", supplierOptions);
   setSelectOptions("saleCustomer", customerOptions);
+  setSelectOptions("customerMedicalRep", `<option value="">${escapeHtml(t("Unassigned"))}</option>${state.medicalReps.map((medicalRep) => optionMarkup(medicalRep.id, medicalRep.name)).join("")}`);
   setSelectOptions("purchaseMedicine", medicineOptions);
   setSelectOptions("salePaymentAccount", accountOptions);
   setSelectOptions("debtPaymentAccount", accountOptions);
@@ -1316,9 +1357,9 @@ function renderAlerts() {
     <section class="alerts-panel ${alertsPanelExpanded ? "is-expanded" : ""}" aria-label="Dashboard alerts">
       <button class="alerts-panel-header" type="button" data-alert-toggle aria-expanded="${alertsPanelExpanded}">
         <span class="alerts-heading">
-          <span class="alerts-bell">${iconSvg("bell")}</span>
+          <span class="alerts-bell">${filledBellSvg()}</span>
           <span class="alerts-title">Alerts</span>
-          <span class="alerts-count" aria-label="${alerts.length} active alerts">(${alerts.length})</span>
+          <span class="alerts-count" aria-label="${alerts.length} active alerts">${alerts.length}</span>
         </span>
         <span class="alerts-chevron" aria-hidden="true">${iconSvg("chevronDown")}</span>
       </button>
@@ -1704,6 +1745,7 @@ function renderCustomerDebtDetail() {
       <span>${escapeHtml(customer.phone || "")}</span>
       <span>${escapeHtml(customer.email || "No email")}</span>
       <span>${escapeHtml(customer.address || "No address")}</span>
+      <span>${escapeHtml(t("Medical Rep"))}: ${escapeHtml(medicalRepName(customer.medicalRepId))}</span>
     </div>
     <h4>Invoices</h4>
     <div class="table-wrap compact debt-detail-table">
@@ -1834,7 +1876,7 @@ function renderCustomers() {
         const balance = balances.find((item) => item.customerId === customer.id);
         return entityCard(
           customer,
-          `${customerSales(customer.id)} invoices | Balance ${formatMoney(balance?.balance || 0)} | Limit ${formatMoney(customer.creditLimit || 0)}`,
+          `${customerSales(customer.id)} invoices | Balance ${formatMoney(balance?.balance || 0)} | Limit ${formatMoney(customer.creditLimit || 0)} | ${t("Medical Rep")}: ${medicalRepName(customer.medicalRepId)}`,
           `<button class="mini-button" type="button" data-edit-customer="${customer.id}">Edit</button>
           <button class="mini-button" type="button" data-open-customer-debt="${customer.id}">Debts</button>
           <button class="mini-button" type="button" data-print-customer-receipt="${customer.id}">Print Receipt</button>
@@ -1854,6 +1896,157 @@ function renderCustomers() {
   });
   elements.customerCards.querySelectorAll("[data-delete-customer]").forEach((button) => {
     button.addEventListener("click", () => deleteCustomer(button.dataset.deleteCustomer));
+  });
+}
+
+function renderMedicalReps() {
+  if (!elements.medicalRepTable) return;
+  const medicalRep = state.medicalReps.find((item) => item.id === selectedMedicalRepId);
+  if (medicalRepDetailsOpen && !medicalRep) medicalRepDetailsOpen = false;
+  elements.medicalRepsListView.classList.toggle("hidden", medicalRepDetailsOpen);
+  elements.medicalRepDetailsView.classList.toggle("hidden", !medicalRepDetailsOpen);
+  document.getElementById("medicalRepFormPanel")?.classList.toggle("hidden", !medicalRepFormOpen);
+
+  const localTerm = getValue("medicalRepSearch").toLowerCase();
+  const globalTerm = activeView === "medicalReps" ? getSearchTerm() : "";
+  const term = localTerm || globalTerm;
+  const medicalReps = state.medicalReps.filter((item) => {
+    const customerNames = customersForMedicalRep(item.id).map((customer) => customer.name);
+    return matchesSearch([item.name, item.phone, item.territory, ...customerNames], term);
+  });
+
+  elements.medicalRepTable.innerHTML = medicalReps.length
+    ? medicalReps.map((item) => `
+        <tr>
+          <td><strong>${escapeHtml(item.name)}</strong></td>
+          <td>${escapeHtml(item.territory || "—")}</td>
+          <td>${escapeHtml(item.phone || "—")}</td>
+          <td>${customersForMedicalRep(item.id).length}</td>
+          <td>
+            <div class="medical-rep-actions">
+              <button class="table-icon-button" type="button" data-view-medical-rep="${item.id}" title="View" aria-label="View ${escapeHtml(item.name)}">${iconSvg("eye")}</button>
+              <button class="table-icon-button" type="button" data-edit-medical-rep="${item.id}" title="Edit" aria-label="Edit ${escapeHtml(item.name)}">${iconSvg("pencilLine")}</button>
+              <button class="table-icon-button danger" type="button" data-delete-medical-rep="${item.id}" title="Delete" aria-label="Delete ${escapeHtml(item.name)}">${iconSvg("trash")}</button>
+            </div>
+          </td>
+        </tr>
+      `).join("")
+    : emptyTableRow("No medical reps match this search.", 5);
+
+  elements.medicalRepTable.querySelectorAll("[data-view-medical-rep]").forEach((button) => {
+    button.addEventListener("click", () => openMedicalRepDetails(button.dataset.viewMedicalRep));
+  });
+  elements.medicalRepTable.querySelectorAll("[data-edit-medical-rep]").forEach((button) => {
+    button.addEventListener("click", () => editMedicalRep(button.dataset.editMedicalRep));
+  });
+  elements.medicalRepTable.querySelectorAll("[data-delete-medical-rep]").forEach((button) => {
+    button.addEventListener("click", () => deleteMedicalRep(button.dataset.deleteMedicalRep));
+  });
+
+  if (medicalRepFormOpen) renderMedicalRepCustomerChoices();
+  if (medicalRepDetailsOpen && medicalRep) renderMedicalRepDetail(medicalRep);
+}
+
+function renderMedicalRepCustomerChoices() {
+  const container = document.getElementById("medicalRepCustomerChoices");
+  if (!container) return;
+  const selectedId = getValue("medicalRepId");
+  container.innerHTML = state.customers.length
+    ? [...state.customers].sort((a, b) => a.name.localeCompare(b.name)).map((customer) => {
+        const assignedRep = state.medicalReps.find((medicalRep) => medicalRep.id === customer.medicalRepId);
+        const checked = Boolean(selectedId) && customer.medicalRepId === selectedId;
+        const assignment = assignedRep && assignedRep.id !== selectedId ? ` — ${assignedRep.name}` : "";
+        return `
+          <label class="customer-assignment-option">
+            <input type="checkbox" value="${customer.id}" data-medical-rep-customer ${checked ? "checked" : ""}>
+            <span><strong>${escapeHtml(customer.name)}</strong>${escapeHtml(assignment)}</span>
+          </label>
+        `;
+      }).join("")
+    : `<div class="empty-state">No existing customers are available.</div>`;
+}
+
+function renderMedicalRepDetail(medicalRep) {
+  const assignedCustomers = customersForMedicalRep(medicalRep.id);
+  const availableCustomers = state.customers.filter((customer) => customer.medicalRepId !== medicalRep.id);
+  const transferTargets = state.medicalReps.filter((item) => item.id !== medicalRep.id);
+  elements.medicalRepDetail.innerHTML = `
+    <div class="partner-details-toolbar medical-rep-detail-header">
+      <div>
+        <h3>${escapeHtml(medicalRep.name)}</h3>
+        <span class="subtle">${escapeHtml(medicalRep.territory || "No territory specified")}</span>
+      </div>
+      <div class="medical-rep-actions">
+        <button class="table-icon-button" type="button" data-detail-edit-medical-rep title="Edit" aria-label="Edit ${escapeHtml(medicalRep.name)}">${iconSvg("pencilLine")}</button>
+        <button class="table-icon-button danger" type="button" data-detail-delete-medical-rep title="Delete" aria-label="Delete ${escapeHtml(medicalRep.name)}">${iconSvg("trash")}</button>
+      </div>
+    </div>
+    <div class="report-cards medical-rep-summary">
+      ${reportCard(["Phone", medicalRep.phone || "—"])}
+      ${reportCard(["Area / Territory", medicalRep.territory || "—"])}
+      ${reportCard(["Total assigned customers", assignedCustomers.length])}
+    </div>
+    <section class="medical-rep-assignment-panel">
+      <div class="partner-link-toolbar">
+        <div>
+          <h4>Assigned customers</h4>
+          <span class="subtle">Assign, remove, or transfer existing customers.</span>
+        </div>
+      </div>
+      <form id="medicalRepQuickAssignForm" class="medical-rep-quick-assign">
+        <label>
+          <select id="medicalRepQuickAssignCustomer" aria-label="Assign customer" ${availableCustomers.length ? "" : "disabled"}>
+            ${availableCustomers.length ? availableCustomers.map((customer) => {
+              const currentRep = state.medicalReps.find((item) => item.id === customer.medicalRepId);
+              return optionMarkup(customer.id, `${customer.name}${currentRep ? ` — ${currentRep.name}` : ""}`);
+            }).join("") : `<option value="">No customers available</option>`}
+          </select>
+        </label>
+        <button class="button primary" type="submit" ${availableCustomers.length ? "" : "disabled"}>Assign customer</button>
+      </form>
+      <div class="table-wrap medical-rep-customers-table">
+        <table>
+          <thead><tr><th>Customer</th><th>Phone</th><th>Address</th><th>Actions</th></tr></thead>
+          <tbody>
+            ${assignedCustomers.length ? assignedCustomers.map((customer) => `
+              <tr>
+                <td><strong>${escapeHtml(customer.name)}</strong></td>
+                <td>${escapeHtml(customer.phone || "—")}</td>
+                <td>${escapeHtml(customer.address || "—")}</td>
+                <td>
+                  <div class="medical-rep-customer-actions">
+                    <button class="mini-button danger" type="button" data-remove-medical-rep-customer="${customer.id}">Remove</button>
+                    <select aria-label="Transfer ${escapeHtml(customer.name)}" data-transfer-target="${customer.id}" ${transferTargets.length ? "" : "disabled"}>
+                      ${transferTargets.length ? `<option value="">Transfer to…</option>${transferTargets.map((target) => optionMarkup(target.id, target.name)).join("")}` : `<option value="">No other reps</option>`}
+                    </select>
+                    <button class="mini-button" type="button" data-transfer-medical-rep-customer="${customer.id}" ${transferTargets.length ? "" : "disabled"}>Transfer</button>
+                  </div>
+                </td>
+              </tr>
+            `).join("") : emptyTableRow("No customers assigned to this medical rep.", 4)}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  `;
+
+  elements.medicalRepDetail.querySelector("[data-detail-edit-medical-rep]")?.addEventListener("click", () => editMedicalRep(medicalRep.id));
+  elements.medicalRepDetail.querySelector("[data-detail-delete-medical-rep]")?.addEventListener("click", () => deleteMedicalRep(medicalRep.id));
+  elements.medicalRepDetail.querySelector("#medicalRepQuickAssignForm")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const customerId = getValue("medicalRepQuickAssignCustomer");
+    if (customerId) await assignCustomerToMedicalRep(medicalRep.id, customerId);
+  });
+  elements.medicalRepDetail.querySelectorAll("[data-remove-medical-rep-customer]").forEach((button) => {
+    button.addEventListener("click", () => removeCustomerFromMedicalRep(medicalRep.id, button.dataset.removeMedicalRepCustomer));
+  });
+  elements.medicalRepDetail.querySelectorAll("[data-transfer-medical-rep-customer]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const customerId = button.dataset.transferMedicalRepCustomer;
+      const targetId = elements.medicalRepDetail.querySelector(`[data-transfer-target="${customerId}"]`)?.value;
+      if (!targetId) return toast("Choose a destination medical rep.");
+      transferCustomerToMedicalRep(customerId, targetId);
+    });
   });
 }
 
@@ -2399,7 +2592,12 @@ function renderPayroll() {
 function renderBanking() {
   elements.bankAccountCards.innerHTML = state.bankAccounts.length
     ? state.bankAccounts.map((account) => `
-        <article class="entity-card">
+        <article class="entity-card bank-account-card">
+          ${
+            isBankAccountEditable(account)
+              ? `<button class="account-edit-icon" type="button" data-edit-bank-account="${account.id}" title="Edit financial values" aria-label="Edit financial values for ${escapeHtml(account.name)}">${iconSvg("pencilLine")}</button>`
+              : ""
+          }
           <strong>${escapeHtml(account.name)}</strong>
           <span>${escapeHtml(account.type)}</span>
           <div class="entity-meta">
@@ -2421,6 +2619,9 @@ function renderBanking() {
 
   elements.bankAccountCards.querySelectorAll("[data-delete-bank-account]").forEach((button) => {
     button.addEventListener("click", () => deleteBankAccount(button.dataset.deleteBankAccount));
+  });
+  elements.bankAccountCards.querySelectorAll("[data-edit-bank-account]").forEach((button) => {
+    button.addEventListener("click", () => openBankAccountEditor(button.dataset.editBankAccount));
   });
 
   const withdrawals = [...state.withdrawals].sort((a, b) => b.date.localeCompare(a.date));
@@ -2651,12 +2852,38 @@ async function saveCustomer(event) {
     email: getValue("customerEmail"),
     address: getValue("customerAddress"),
     creditLimit: getNumber("customerCreditLimit"),
+    medicalRepId: getValue("customerMedicalRep"),
   };
   const path = id ? `/api/customers/${encodeURIComponent(id)}` : "/api/customers";
   const method = id ? "PUT" : "POST";
   await submitAction(() => api(path, { method, body: payload }), id ? "Customer updated." : "Customer added.");
   resetCustomerForm();
   await reloadData();
+}
+
+async function saveMedicalRep(event) {
+  event.preventDefault();
+  const id = getValue("medicalRepId");
+  const customerIds = [...document.querySelectorAll("[data-medical-rep-customer]:checked")].map((input) => input.value);
+  const path = id ? `/api/medical-reps/${encodeURIComponent(id)}` : "/api/medical-reps";
+  const method = id ? "PUT" : "POST";
+  try {
+    const response = await api(path, {
+      method,
+      body: {
+        name: getValue("medicalRepName"),
+        phone: getValue("medicalRepPhone"),
+        territory: getValue("medicalRepTerritory"),
+        customerIds,
+      },
+    });
+    selectedMedicalRepId = response.medicalRep.id;
+    resetMedicalRepForm();
+    await reloadData();
+    toast(id ? "Medical rep updated." : "Medical rep created.");
+  } catch (error) {
+    toast(error.message);
+  }
 }
 
 async function savePartner(event) {
@@ -2837,6 +3064,45 @@ async function deletePartnerProductLink(linkId) {
     }
     await reloadData();
     toast("Product link removed.");
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+function openBankAccountEditor(id) {
+  const account = state.bankAccounts.find((item) => item.id === id);
+  if (!isBankAccountEditable(account)) return;
+  editingBankAccountId = account.id;
+  document.getElementById("bankAccountEditOpening").value = account.openingBalance;
+  document.getElementById("bankAccountEditDeposits").value = account.totalDeposits;
+  document.getElementById("bankAccountEditWithdrawals").value = account.totalWithdrawals;
+  document.getElementById("bankAccountEditCurrent").value = account.currentBalance;
+  elements.bankAccountEditDialog.showModal();
+}
+
+function closeBankAccountEditor() {
+  editingBankAccountId = null;
+  document.getElementById("bankAccountEditForm").reset();
+  if (elements.bankAccountEditDialog.open) elements.bankAccountEditDialog.close();
+}
+
+async function saveBankAccountEdit(event) {
+  event.preventDefault();
+  const account = state.bankAccounts.find((item) => item.id === editingBankAccountId);
+  if (!isBankAccountEditable(account)) return;
+  try {
+    await api(`/api/bank-accounts/${encodeURIComponent(editingBankAccountId)}`, {
+      method: "PATCH",
+      body: {
+        openingBalance: getNumber("bankAccountEditOpening"),
+        totalDeposits: getNumber("bankAccountEditDeposits"),
+        totalWithdrawals: getNumber("bankAccountEditWithdrawals"),
+        currentBalance: getNumber("bankAccountEditCurrent"),
+      },
+    });
+    closeBankAccountEditor();
+    await reloadData();
+    toast("Account updated.");
   } catch (error) {
     toast(error.message);
   }
@@ -3166,6 +3432,7 @@ function editCustomer(id) {
   document.getElementById("customerEmail").value = customer.email || "";
   document.getElementById("customerAddress").value = customer.address || "";
   document.getElementById("customerCreditLimit").value = String(customer.creditLimit || 0);
+  document.getElementById("customerMedicalRep").value = customer.medicalRepId || "";
   document.getElementById("customerForm").scrollIntoView({ block: "start" });
 }
 
@@ -3176,6 +3443,101 @@ function resetCustomerForm() {
   document.getElementById("customerSubmitButton").textContent = "Save customer";
   document.getElementById("cancelCustomerEdit").classList.add("hidden");
   document.getElementById("customerCreditLimit").value = "0";
+  document.getElementById("customerMedicalRep").value = "";
+}
+
+function openMedicalRepForm() {
+  medicalRepDetailsOpen = false;
+  selectedMedicalRepId = null;
+  resetMedicalRepForm();
+  medicalRepFormOpen = true;
+  renderMedicalReps();
+  document.getElementById("medicalRepName")?.focus();
+}
+
+function editMedicalRep(id) {
+  const medicalRep = state.medicalReps.find((item) => item.id === id);
+  if (!medicalRep) return;
+  setView("medicalReps");
+  selectedMedicalRepId = medicalRep.id;
+  medicalRepDetailsOpen = false;
+  medicalRepFormOpen = true;
+  document.getElementById("medicalRepId").value = medicalRep.id;
+  document.getElementById("medicalRepName").value = medicalRep.name || "";
+  document.getElementById("medicalRepPhone").value = medicalRep.phone || "";
+  document.getElementById("medicalRepTerritory").value = medicalRep.territory || "";
+  document.getElementById("medicalRepFormTitle").textContent = "Edit Medical Rep";
+  document.getElementById("medicalRepSubmitButton").textContent = "Update Medical Rep";
+  renderMedicalReps();
+  document.getElementById("medicalRepFormPanel")?.scrollIntoView({ block: "start" });
+}
+
+function resetMedicalRepForm() {
+  const form = document.getElementById("medicalRepForm");
+  if (!form) return;
+  form.reset();
+  medicalRepFormOpen = false;
+  document.getElementById("medicalRepId").value = "";
+  document.getElementById("medicalRepFormTitle").textContent = "Add Medical Rep";
+  document.getElementById("medicalRepSubmitButton").textContent = "Save Medical Rep";
+  renderMedicalReps();
+}
+
+function openMedicalRepDetails(id) {
+  if (!state.medicalReps.some((item) => item.id === id)) return;
+  selectedMedicalRepId = id;
+  medicalRepFormOpen = false;
+  medicalRepDetailsOpen = true;
+  renderMedicalReps();
+}
+
+function closeMedicalRepDetails() {
+  medicalRepDetailsOpen = false;
+  renderMedicalReps();
+}
+
+async function deleteMedicalRep(id) {
+  const medicalRep = state.medicalReps.find((item) => item.id === id);
+  if (!medicalRep || !confirm(`Delete medical rep ${medicalRep.name}? Assigned customers will remain and become unassigned.`)) return;
+  try {
+    await api(`/api/medical-reps/${encodeURIComponent(id)}`, { method: "DELETE" });
+    if (selectedMedicalRepId === id) selectedMedicalRepId = null;
+    medicalRepDetailsOpen = false;
+    medicalRepFormOpen = false;
+    await reloadData();
+    toast("Medical rep deleted. Customers were kept and unassigned.");
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function assignCustomerToMedicalRep(medicalRepId, customerId) {
+  try {
+    await api(`/api/medical-reps/${encodeURIComponent(medicalRepId)}/customers/${encodeURIComponent(customerId)}`, { method: "POST" });
+    await reloadData();
+    toast("Customer assigned.");
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function removeCustomerFromMedicalRep(medicalRepId, customerId) {
+  const customer = state.customers.find((item) => item.id === customerId);
+  if (!customer || !confirm(`Remove ${customer.name} from this medical rep?`)) return;
+  try {
+    await api(`/api/medical-reps/${encodeURIComponent(medicalRepId)}/customers/${encodeURIComponent(customerId)}`, { method: "DELETE" });
+    await reloadData();
+    toast("Customer is now unassigned.");
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function transferCustomerToMedicalRep(customerId, targetMedicalRepId) {
+  const customer = state.customers.find((item) => item.id === customerId);
+  const target = state.medicalReps.find((item) => item.id === targetMedicalRepId);
+  if (!customer || !target || !confirm(`Transfer ${customer.name} to ${target.name}?`)) return;
+  await assignCustomerToMedicalRep(target.id, customer.id);
 }
 
 function editPartner(id) {
@@ -4497,6 +4859,14 @@ function customerSales(id) {
   return state.sales.filter((sale) => sale.customerId === id).length;
 }
 
+function customersForMedicalRep(medicalRepId) {
+  return state.customers.filter((customer) => customer.medicalRepId === medicalRepId);
+}
+
+function medicalRepName(medicalRepId) {
+  return state.medicalReps.find((medicalRep) => medicalRep.id === medicalRepId)?.name || t("Unassigned");
+}
+
 function saleItemsLabel(sale) {
   const items = sale.items || [];
   const bonusCount = (sale.bonusItems || []).length;
@@ -4522,6 +4892,10 @@ function accountByName(name) {
 
 function isProtectedAccount(id) {
   return ["acct-cashbox", "acct-al-nouran", "acct-jumhouria"].includes(id);
+}
+
+function isBankAccountEditable(account) {
+  return Boolean(account);
 }
 
 function supplierPaymentsForPurchase(purchaseId) {

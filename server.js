@@ -11,10 +11,10 @@ const PORT = Number(process.env.PORT || 4280);
 const HOST = process.env.HOST || "127.0.0.1";
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, "public");
-const DATA_DIR = path.join(ROOT, "data");
+const DATA_DIR = process.env.ALNAWAA_DATA_DIR ? path.resolve(process.env.ALNAWAA_DATA_DIR) : path.join(ROOT, "data");
 const DB_PATH = path.join(DATA_DIR, "database.json");
 const SESSION_COOKIE = "alnawaa_session";
-const CURRENT_SCHEMA_VERSION = 2;
+const CURRENT_SCHEMA_VERSION = 6;
 const sessions = new Map();
 let activeStorage = { kind: "json" };
 
@@ -58,13 +58,16 @@ const featureCatalog = [
   { key: "inventory", label: "Inventory", permissions: ["inventory"] },
   { key: "sales", label: "Sales", permissions: ["sales"] },
   { key: "invoices", label: "Invoices", permissions: ["sales", "createPaymentReceipts", "printPaymentReceipts"] },
+  { key: "customerDebts", label: "Customer Debts", permissions: ["sales", "createPaymentReceipts", "viewAccounting"] },
   { key: "purchases", label: "Purchases", permissions: ["purchases"] },
   { key: "suppliers", label: "Suppliers", permissions: ["partners", "purchases"] },
   { key: "customers", label: "Customers", permissions: ["partners", "sales"] },
+  { key: "partners", label: "Partners", permissions: ["partners"] },
   { key: "users", label: "Users", permissions: ["all"] },
   { key: "reports", label: "Reports", permissions: ["reports", "viewProfitReports"] },
   { key: "accounting", label: "Accounting", permissions: ["viewAccounting", "manageAccounting", "viewFinancialDashboard"] },
   { key: "expenses", label: "Expenses", permissions: ["viewExpenses", "manageExpenses"] },
+  { key: "vendors", label: "Vendors", permissions: ["viewExpenses", "manageExpenses"] },
   { key: "payroll", label: "Payroll", permissions: ["viewExpenses", "manageExpenses"] },
   { key: "banking", label: "Banking", permissions: ["viewBankAccounts", "manageBankAccounts"] },
   { key: "settings", label: "Settings", permissions: ["all"] },
@@ -294,12 +297,172 @@ async function handleApi(request, response, url) {
   }
 
   const customerMatch = url.pathname.match(/^\/api\/customers\/([^/]+)$/);
+  if (customerMatch && request.method === "PUT") {
+    requirePermission(currentUser, "partners");
+    requireFeature(currentUser, "customers");
+    const customer = db.customers.find((item) => item.id === decodeURIComponent(customerMatch[1]));
+    if (!customer) return sendJson(response, 404, { error: "Customer not found" });
+    const body = await readJsonBody(request);
+    Object.assign(customer, normalizePartner(body, "customer", customer));
+    for (const receipt of db.deliveryReceipts.filter((item) => item.customerId === customer.id)) {
+      receipt.customerName = customer.name;
+      receipt.customerType = customer.type || receipt.customerType || "Customer";
+    }
+    addAudit(currentUser, "customer:update", customer.name);
+    await saveDatabase(db);
+    sendJson(response, 200, { customer });
+    return;
+  }
+
   if (customerMatch && request.method === "DELETE") {
     requirePermission(currentUser, "partners");
     requireFeature(currentUser, "customers");
     const customer = deleteCustomer(decodeURIComponent(customerMatch[1]), currentUser);
     await saveDatabase(db);
     sendJson(response, 200, { customer });
+    return;
+  }
+
+  if (url.pathname === "/api/partners" && request.method === "GET") {
+    requirePermission(currentUser, "partners");
+    requireFeature(currentUser, "partners");
+    sendJson(response, 200, {
+      partners: db.partners,
+      partnerProductLinks: db.partnerProductLinks,
+    });
+    return;
+  }
+
+  if (url.pathname === "/api/partners" && request.method === "POST") {
+    requirePermission(currentUser, "partners");
+    requireFeature(currentUser, "partners");
+    const body = await readJsonBody(request);
+    const partner = normalizeProfitPartner(body);
+    ensureUniqueProfitPartnerName(partner.name);
+    db.partners.push(partner);
+    addAudit(currentUser, "partner:create", partner.name);
+    await saveDatabase(db);
+    sendJson(response, 201, { partner });
+    return;
+  }
+
+  const profitPartnerMatch = url.pathname.match(/^\/api\/partners\/([^/]+)$/);
+  if (profitPartnerMatch && request.method === "GET") {
+    requirePermission(currentUser, "partners");
+    requireFeature(currentUser, "partners");
+    const partner = db.partners.find((item) => item.id === decodeURIComponent(profitPartnerMatch[1]));
+    if (!partner) return sendJson(response, 404, { error: "Partner not found" });
+    sendJson(response, 200, {
+      partner,
+      partnerProductLinks: db.partnerProductLinks.filter((link) => link.partnerId === partner.id),
+    });
+    return;
+  }
+
+  if (profitPartnerMatch && request.method === "PUT") {
+    requirePermission(currentUser, "partners");
+    requireFeature(currentUser, "partners");
+    const partner = db.partners.find((item) => item.id === decodeURIComponent(profitPartnerMatch[1]));
+    if (!partner) return sendJson(response, 404, { error: "Partner not found" });
+    const body = await readJsonBody(request);
+    const updatedPartner = normalizeProfitPartner(body, partner);
+    ensureUniqueProfitPartnerName(updatedPartner.name, partner.id);
+    Object.assign(partner, updatedPartner);
+    addAudit(currentUser, "partner:update", partner.name);
+    await saveDatabase(db);
+    sendJson(response, 200, { partner });
+    return;
+  }
+
+  if (profitPartnerMatch && request.method === "DELETE") {
+    requirePermission(currentUser, "partners");
+    requireFeature(currentUser, "partners");
+    const result = deleteProfitPartner(decodeURIComponent(profitPartnerMatch[1]), currentUser);
+    await saveDatabase(db);
+    sendJson(response, 200, result);
+    return;
+  }
+
+  const partnerProductLinksMatch = url.pathname.match(/^\/api\/partners\/([^/]+)\/product-links$/);
+  if (partnerProductLinksMatch && request.method === "POST") {
+    requirePermission(currentUser, "partners");
+    requireFeature(currentUser, "partners");
+    const partner = db.partners.find((item) => item.id === decodeURIComponent(partnerProductLinksMatch[1]));
+    if (!partner) return sendJson(response, 404, { error: "Partner not found" });
+    const body = await readJsonBody(request);
+    const link = normalizePartnerProductLink(body, partner.id);
+    db.partnerProductLinks.push(link);
+    addAudit(currentUser, "partner-product-link:create", `${partner.name}: ${link.medicineId}`);
+    await saveDatabase(db);
+    sendJson(response, 201, { link });
+    return;
+  }
+
+  const partnerProductLinkMatch = url.pathname.match(/^\/api\/partners\/([^/]+)\/product-links\/([^/]+)$/);
+  if (partnerProductLinkMatch && request.method === "PUT") {
+    requirePermission(currentUser, "partners");
+    requireFeature(currentUser, "partners");
+    const partner = db.partners.find((item) => item.id === decodeURIComponent(partnerProductLinkMatch[1]));
+    if (!partner) return sendJson(response, 404, { error: "Partner not found" });
+    const link = db.partnerProductLinks.find((item) => item.id === decodeURIComponent(partnerProductLinkMatch[2]) && item.partnerId === partner.id);
+    if (!link) return sendJson(response, 404, { error: "Partner product link not found" });
+    const body = await readJsonBody(request);
+    Object.assign(link, normalizePartnerProductLink(body, partner.id, link));
+    addAudit(currentUser, "partner-product-link:update", `${partner.name}: ${link.medicineId}`);
+    await saveDatabase(db);
+    sendJson(response, 200, { link });
+    return;
+  }
+
+  if (partnerProductLinkMatch && request.method === "DELETE") {
+    requirePermission(currentUser, "partners");
+    requireFeature(currentUser, "partners");
+    const partner = db.partners.find((item) => item.id === decodeURIComponent(partnerProductLinkMatch[1]));
+    if (!partner) return sendJson(response, 404, { error: "Partner not found" });
+    const index = db.partnerProductLinks.findIndex((item) => item.id === decodeURIComponent(partnerProductLinkMatch[2]) && item.partnerId === partner.id);
+    if (index === -1) return sendJson(response, 404, { error: "Partner product link not found" });
+    const [link] = db.partnerProductLinks.splice(index, 1);
+    addAudit(currentUser, "partner-product-link:delete", `${partner.name}: ${link.medicineId}`);
+    await saveDatabase(db);
+    sendJson(response, 200, { link });
+    return;
+  }
+
+  if (url.pathname === "/api/vendors" && request.method === "POST") {
+    requirePermission(currentUser, "manageExpenses");
+    requireAnyFeature(currentUser, ["vendors", "expenses"]);
+    const body = await readJsonBody(request);
+    const vendor = normalizeVendor(body);
+    ensureUniqueVendorName(vendor.name);
+    db.vendors.push(vendor);
+    addAudit(currentUser, "vendor:create", vendor.name);
+    await saveDatabase(db);
+    sendJson(response, 201, { vendor });
+    return;
+  }
+
+  const vendorMatch = url.pathname.match(/^\/api\/vendors\/([^/]+)$/);
+  if (vendorMatch && request.method === "PUT") {
+    requirePermission(currentUser, "manageExpenses");
+    requireAnyFeature(currentUser, ["vendors", "expenses"]);
+    const vendor = db.vendors.find((item) => item.id === decodeURIComponent(vendorMatch[1]));
+    if (!vendor) return sendJson(response, 404, { error: "Vendor not found" });
+    const body = await readJsonBody(request);
+    const updatedVendor = normalizeVendor(body, vendor);
+    ensureUniqueVendorName(updatedVendor.name, vendor.id);
+    Object.assign(vendor, updatedVendor);
+    addAudit(currentUser, "vendor:update", vendor.name);
+    await saveDatabase(db);
+    sendJson(response, 200, { vendor });
+    return;
+  }
+
+  if (vendorMatch && request.method === "DELETE") {
+    requirePermission(currentUser, "manageExpenses");
+    requireAnyFeature(currentUser, ["vendors", "expenses"]);
+    const result = deleteVendor(decodeURIComponent(vendorMatch[1]), currentUser);
+    await saveDatabase(db);
+    sendJson(response, 200, result);
     return;
   }
 
@@ -401,9 +564,9 @@ async function handleApi(request, response, url) {
     requirePermission(currentUser, "sales");
     requireFeature(currentUser, "sales");
     const body = await readJsonBody(request);
-    const sale = createSale(body, currentUser);
+    const result = createSale(body, currentUser);
     await saveDatabase(db);
-    sendJson(response, 201, { sale });
+    sendJson(response, 201, result);
     return;
   }
 
@@ -412,9 +575,9 @@ async function handleApi(request, response, url) {
     requirePermission(currentUser, "sales");
     requireAnyFeature(currentUser, ["sales", "invoices"]);
     const body = await readJsonBody(request);
-    const sale = updateSale(decodeURIComponent(saleMatch[1]), body, currentUser);
+    const result = updateSale(decodeURIComponent(saleMatch[1]), body, currentUser);
     await saveDatabase(db);
-    sendJson(response, 200, { sale });
+    sendJson(response, 200, result);
     return;
   }
 
@@ -427,10 +590,39 @@ async function handleApi(request, response, url) {
     return;
   }
 
+  const saleBonusMatch = url.pathname.match(/^\/api\/sales\/([^/]+)\/bonus-items\/(\d+)$/);
+  if (saleBonusMatch && request.method === "PUT") {
+    requirePermission(currentUser, "reports");
+    requireFeature(currentUser, "reports");
+    const body = await readJsonBody(request);
+    const result = updateSaleBonusItem(
+      decodeURIComponent(saleBonusMatch[1]),
+      Number(saleBonusMatch[2]),
+      body,
+      currentUser,
+    );
+    await saveDatabase(db);
+    sendJson(response, 200, result);
+    return;
+  }
+
+  if (saleBonusMatch && request.method === "DELETE") {
+    requirePermission(currentUser, "reports");
+    requireFeature(currentUser, "reports");
+    const result = deleteSaleBonusItem(
+      decodeURIComponent(saleBonusMatch[1]),
+      Number(saleBonusMatch[2]),
+      currentUser,
+    );
+    await saveDatabase(db);
+    sendJson(response, 200, result);
+    return;
+  }
+
   const paymentMatch = url.pathname.match(/^\/api\/sales\/([^/]+)\/payments$/);
   if (paymentMatch && request.method === "POST") {
     requirePermission(currentUser, "createPaymentReceipts");
-    requireFeature(currentUser, "invoices");
+    requireAnyFeature(currentUser, ["invoices", "customerDebts"]);
     const body = await readJsonBody(request);
     const payment = createCustomerPayment(decodeURIComponent(paymentMatch[1]), body, currentUser);
     await saveDatabase(db);
@@ -441,7 +633,7 @@ async function handleApi(request, response, url) {
   const customerPaymentMatch = url.pathname.match(/^\/api\/customer-payments\/([^/]+)$/);
   if (customerPaymentMatch && request.method === "DELETE") {
     requirePermission(currentUser, "createPaymentReceipts");
-    requireFeature(currentUser, "invoices");
+    requireAnyFeature(currentUser, ["invoices", "customerDebts"]);
     const payment = deleteCustomerPayment(decodeURIComponent(customerPaymentMatch[1]), currentUser);
     await saveDatabase(db);
     sendJson(response, 200, { payment });
@@ -787,6 +979,8 @@ function initialDatabase() {
     featureVisibility: defaultFeatureVisibility(),
     suppliers: [],
     customers: [],
+    partners: [],
+    partnerProductLinks: [],
     medicines: [],
     purchases: [],
     sales: [],
@@ -794,6 +988,7 @@ function initialDatabase() {
     deliveryReceipts: [],
     supplierPayments: [],
     expenseCategories: [...expenseCategories],
+    vendors: [],
     expenses: [],
     salaryPayments: [],
     withdrawals: [],
@@ -840,6 +1035,8 @@ function migrateDatabase(source) {
   for (const key of [
     "suppliers",
     "customers",
+    "partners",
+    "partnerProductLinks",
     "medicines",
     "purchases",
     "sales",
@@ -848,6 +1045,7 @@ function migrateDatabase(source) {
     "customerPayments",
     "deliveryReceipts",
     "supplierPayments",
+    "vendors",
     "expenses",
     "salaryPayments",
     "withdrawals",
@@ -865,6 +1063,52 @@ function migrateDatabase(source) {
     dbToMigrate.bankAccounts = defaultAccounts(new Date().toISOString());
   }
 
+  for (const supplier of dbToMigrate.suppliers) {
+    supplier.type = supplier.type || "Supplier";
+    supplier.email = supplier.email || "";
+    supplier.address = supplier.address || "";
+    supplier.createdAt = supplier.createdAt || new Date().toISOString();
+  }
+
+  for (const customer of dbToMigrate.customers) {
+    customer.type = customer.type || "Customer";
+    customer.email = customer.email || "";
+    customer.address = customer.address || "";
+    customer.creditLimit = moneyNumber(customer.creditLimit) ?? 0;
+    customer.createdAt = customer.createdAt || new Date().toISOString();
+  }
+
+  for (const partner of dbToMigrate.partners) {
+    normalizeProfitPartnerRecord(partner);
+    if (Array.isArray(partner.productLinks)) {
+      for (const link of partner.productLinks) {
+        dbToMigrate.partnerProductLinks.push({
+          ...link,
+          partnerId: partner.id,
+        });
+      }
+      delete partner.productLinks;
+    }
+  }
+
+  for (const link of dbToMigrate.partnerProductLinks) {
+    normalizePartnerProductLinkRecord(link);
+  }
+  const partnerProductPairs = new Set();
+  dbToMigrate.partnerProductLinks = dbToMigrate.partnerProductLinks.filter((link) => {
+    if (!link.partnerId || !link.medicineId || !link.percentage || link.percentage > 100) return false;
+    if (!dbToMigrate.partners.some((partner) => partner.id === link.partnerId)) return false;
+    if (!dbToMigrate.medicines.some((medicine) => medicine.id === link.medicineId)) return false;
+    const key = `${link.partnerId}:${link.medicineId}`;
+    if (partnerProductPairs.has(key)) return false;
+    partnerProductPairs.add(key);
+    return true;
+  });
+
+  for (const vendor of dbToMigrate.vendors) {
+    normalizeVendorRecord(vendor);
+  }
+
   for (const medicine of dbToMigrate.medicines) {
     medicine.productionDate = medicine.productionDate || "";
     medicine.expiry = medicine.expiry || "";
@@ -876,13 +1120,16 @@ function migrateDatabase(source) {
   }
 
   for (const purchase of dbToMigrate.purchases) {
+    purchase.date = coerceDateOnly(purchase.date) || dateOnly();
     purchase.total = moneyNumber(purchase.total) ?? roundMoney((purchase.quantity || 0) * (purchase.unitCost || 0));
     purchase.paidAmount = moneyNumber(purchase.paidAmount) ?? 0;
     purchase.remainingBalance = roundMoney(Math.max(purchase.total - purchase.paidAmount, 0));
     purchase.paymentStatus = purchase.remainingBalance <= 0 ? "Paid" : purchase.paidAmount > 0 ? "Partially Paid" : "Unpaid";
+    purchase.createdAt = purchase.createdAt || new Date().toISOString();
   }
 
   for (const sale of dbToMigrate.sales) {
+    sale.date = coerceDateOnly(sale.date) || dateOnly();
     const existingItems = Array.isArray(sale.items) ? sale.items : [];
     sale.items = existingItems.length ? existingItems : saleItemsFromLegacySale(sale, dbToMigrate);
     for (const item of sale.items) {
@@ -914,13 +1161,44 @@ function migrateDatabase(source) {
     sale.total = roundMoney(sale.items.reduce((sum, item) => sum + item.lineTotal, 0));
     sale.paymentReceiptIds = Array.isArray(sale.paymentReceiptIds) ? sale.paymentReceiptIds : [];
     sale.deliveryReceiptIds = Array.isArray(sale.deliveryReceiptIds) ? sale.deliveryReceiptIds : [];
+    sale.createdAt = sale.createdAt || new Date().toISOString();
     recalculateSalePaymentStatus(sale, dbToMigrate);
+    const firstPayment = dbToMigrate.customerPayments.find((payment) => payment.saleId === sale.id);
+    sale.paymentMethod = cleanText(sale.paymentMethod || firstPayment?.method || (sale.remainingBalance > 0 ? "Credit / On Account" : "Cash"));
+    sale.dueDate = coerceDateOnly(sale.dueDate || sale.date) || sale.date;
   }
 
   for (const receipt of dbToMigrate.deliveryReceipts) {
     receipt.items = Array.isArray(receipt.items) ? receipt.items : [];
     receipt.bonusItems = Array.isArray(receipt.bonusItems) ? receipt.bonusItems : [];
+    receipt.date = coerceDateOnly(receipt.date) || dateOnly();
+    receipt.createdAt = receipt.createdAt || new Date().toISOString();
   }
+
+  for (const payment of dbToMigrate.customerPayments) {
+    payment.date = coerceDateOnly(payment.date) || dateOnly();
+    payment.amount = moneyNumber(payment.amount) ?? 0;
+    payment.invoiceTotal = moneyNumber(payment.invoiceTotal) ?? 0;
+    payment.totalPaidSoFar = moneyNumber(payment.totalPaidSoFar);
+    payment.remainingBalance = moneyNumber(payment.remainingBalance);
+    payment.createdAt = payment.createdAt || new Date().toISOString();
+  }
+
+  for (const expense of dbToMigrate.expenses) {
+    expense.date = coerceDateOnly(expense.date) || dateOnly();
+    expense.description = cleanText(expense.description || expense.category || expense.notes || "Expense");
+    expense.category = cleanText(expense.category || (expense.source === "salary" ? "Salaries" : "Other expenses"));
+    if (!dbToMigrate.expenseCategories.includes(expense.category)) dbToMigrate.expenseCategories.push(expense.category);
+    const vendorId = vendorIdForExpense(dbToMigrate, expense);
+    if (vendorId) expense.vendorId = vendorId;
+    else delete expense.vendorId;
+    delete expense.vendorName;
+    delete expense.paidTo;
+    expense.amount = moneyNumber(expense.amount) ?? 0;
+    expense.source = expense.source || "expense";
+    expense.createdAt = expense.createdAt || new Date().toISOString();
+  }
+  dbToMigrate.vendors = dbToMigrate.vendors.filter((vendor) => !isLegacySystemVendorId(vendor.id));
 
   for (const account of dbToMigrate.bankAccounts) {
     account.openingBalance = moneyNumber(account.openingBalance) ?? 0;
@@ -1040,6 +1318,9 @@ function deleteMedicine(medicineId, currentUser) {
   if (usedInSales || usedInPurchases) {
     throwError("This medicine batch is used in invoices or purchases. Delete those records first.", 400);
   }
+  if (db.partnerProductLinks.some((link) => link.medicineId === medicine.id)) {
+    throwError("This medicine batch is linked to a partner. Remove the partner link first.", 400);
+  }
 
   db.medicines.splice(index, 1);
   addAudit(currentUser, "medicine:delete", `${medicine.name} ${medicine.batch}`);
@@ -1078,6 +1359,36 @@ function deleteCustomer(customerId, currentUser) {
   db.customers.splice(index, 1);
   addAudit(currentUser, "customer:delete", customer.name);
   return customer;
+}
+
+function deleteProfitPartner(partnerId, currentUser) {
+  const index = db.partners.findIndex((item) => item.id === partnerId);
+  if (index === -1) throwError("Partner not found", 404);
+
+  const partner = db.partners[index];
+  const deletedLinkIds = db.partnerProductLinks
+    .filter((link) => link.partnerId === partner.id)
+    .map((link) => link.id);
+  db.partnerProductLinks = db.partnerProductLinks.filter((link) => link.partnerId !== partner.id);
+  db.partners.splice(index, 1);
+  addAudit(currentUser, "partner:delete", partner.name);
+  return { partner, deletedLinkIds };
+}
+
+function deleteVendor(vendorId, currentUser) {
+  const index = db.vendors.findIndex((item) => item.id === vendorId);
+  if (index === -1) throwError("Vendor not found", 404);
+
+  const vendor = db.vendors[index];
+  if (db.expenses.some((expense) => expense.vendorId === vendor.id)) {
+    vendor.active = false;
+    addAudit(currentUser, "vendor:deactivate", vendor.name);
+    return { vendor, deactivated: true };
+  }
+
+  db.vendors.splice(index, 1);
+  addAudit(currentUser, "vendor:delete", vendor.name);
+  return { vendor, deleted: true };
 }
 
 function createPurchase(body, currentUser) {
@@ -1163,10 +1474,17 @@ function createSale(body, currentUser) {
   });
   validateSaleInventory([...items, ...bonusItems]);
   const total = roundMoney(items.reduce((sum, item) => sum + item.lineTotal, 0));
+  const initialPayment = moneyNumber(body.initialPaymentAmount) ?? 0;
+  if (initialPayment > total) throwError("Amount paid now cannot exceed invoice total", 400);
+  const remainingAfterInitialPayment = roundMoney(Math.max(total - initialPayment, 0));
+  const paymentMethod = normalizePaymentMethod(body.paymentMethod, remainingAfterInitialPayment > 0 ? "Credit / On Account" : "Cash");
+  const dueDate = remainingAfterInitialPayment > 0 ? normalizeDateOnly(body.dueDate) : coerceDateOnly(body.dueDate || "") || "";
+  const creditLimitWarning = customerCreditLimitWarning(customer.id, remainingAfterInitialPayment);
   const sale = {
     id: newId("sale"),
     invoiceNumber: `INV-${db.settings.nextInvoice++}`,
     date: normalizeDateOnly(body.date),
+    dueDate,
     customerId: customer.id,
     items,
     bonusItems,
@@ -1174,6 +1492,7 @@ function createSale(body, currentUser) {
     totalPaid: 0,
     remainingBalance: total,
     paymentStatus: "Unpaid",
+    paymentMethod,
     deliveryStatus: ["Ready", "Scheduled", "Delivered"].includes(body.deliveryStatus) ? body.deliveryStatus : "Ready",
     notes: cleanText(body.notes || ""),
     paymentReceiptIds: [],
@@ -1184,11 +1503,10 @@ function createSale(body, currentUser) {
   deductSaleItemsFromInventory([...items, ...bonusItems]);
   db.sales.push(sale);
 
-  const initialPayment = moneyNumber(body.initialPaymentAmount) ?? 0;
   if (initialPayment > 0) {
     createCustomerPayment(sale.id, {
       amount: initialPayment,
-      method: body.paymentMethod || "Cash",
+      method: normalizePaymentMethod(body.initialPaymentMethod, paymentMethod === "Credit / On Account" ? "Cash" : paymentMethod),
       accountId: body.accountId || defaultCashAccount().id,
       notes: "Initial invoice payment",
     }, currentUser);
@@ -1196,7 +1514,7 @@ function createSale(body, currentUser) {
 
   recalculateSalePaymentStatus(sale);
   addAudit(currentUser, "sale:create", `${sale.invoiceNumber} ${customer.name}`);
-  return sale;
+  return { sale, creditLimitWarning };
 }
 
 function updateSale(saleId, body, currentUser) {
@@ -1227,6 +1545,8 @@ function updateSale(saleId, body, currentUser) {
 
   sale.customerId = customer.id;
   sale.date = normalizeDateOnly(body.date, sale.date || dateOnly());
+  sale.dueDate = total > paid ? normalizeDateOnly(body.dueDate, sale.dueDate || sale.date) : coerceDateOnly(body.dueDate || sale.dueDate || "") || "";
+  sale.paymentMethod = normalizePaymentMethod(body.paymentMethod, sale.paymentMethod || (total > paid ? "Credit / On Account" : "Cash"));
   sale.items = items;
   sale.bonusItems = bonusItems;
   sale.total = total;
@@ -1236,9 +1556,103 @@ function updateSale(saleId, body, currentUser) {
   sale.updatedAt = new Date().toISOString();
   syncSaleLinkedDocuments(sale, customer);
   recalculateSalePaymentStatus(sale);
+  const creditLimitWarning = customerCreditLimitWarning(customer.id, sale.remainingBalance, { excludeSaleId: sale.id });
 
   addAudit(currentUser, "sale:update", `${sale.invoiceNumber} ${customer.name}`);
-  return sale;
+  return { sale, creditLimitWarning };
+}
+
+function saleBonusRecord(saleId, bonusIndex) {
+  const sale = db.sales.find((item) => item.id === saleId);
+  if (!sale) throwError("Invoice not found", 404);
+  if (!Number.isInteger(bonusIndex) || bonusIndex < 0 || !sale.bonusItems?.[bonusIndex]) {
+    throwError("Bonus record not found", 404);
+  }
+  return { sale, bonus: sale.bonusItems[bonusIndex] };
+}
+
+function updateSaleBonusItem(saleId, bonusIndex, body, currentUser) {
+  const { sale: sourceSale, bonus: previousBonus } = saleBonusRecord(saleId, bonusIndex);
+  const targetSaleId = cleanText(body.invoiceId || saleId);
+  const targetSale = db.sales.find((item) => item.id === targetSaleId);
+  if (!targetSale) throwError("Selected invoice not found", 404);
+
+  const customer = db.customers.find((item) => item.id === body.customerId);
+  if (!customer) throwError("Valid customer / company is required", 400);
+  const medicine = db.medicines.find((item) => item.id === body.medicineId);
+  if (!medicine) throwError("Valid bonus product is required", 400);
+  const quantity = positiveNumber(body.quantity);
+  if (!quantity) throwError("Valid bonus quantity is required", 400);
+  const invoiceDate = normalizeDateOnly(body.date, targetSale.date || dateOnly());
+
+  if (medicine.id !== previousBonus.medicineId && isExpired(medicine.expiry) && currentUser.role !== "Admin") {
+    throwError(`${medicine.name} batch ${medicine.batch} is expired and cannot be added as a bonus`, 409);
+  }
+
+  const previousQuantity = Number(previousBonus.quantity || 0);
+  const available = Number(medicine.stock || 0)
+    + (medicine.id === previousBonus.medicineId ? previousQuantity : 0);
+  if (available < quantity) {
+    throwError(`${medicine.name} batch ${medicine.batch} only has ${available} units available`, 409);
+  }
+
+  const previousMedicine = db.medicines.find((item) => item.id === previousBonus.medicineId);
+  if (previousMedicine) previousMedicine.stock += previousQuantity;
+  medicine.stock -= quantity;
+
+  sourceSale.bonusItems.splice(bonusIndex, 1);
+  const updatedBonus = {
+    medicineId: medicine.id,
+    name: medicine.name,
+    sku: medicine.sku,
+    batch: medicine.batch,
+    productionDate: medicine.productionDate || "",
+    expiry: medicine.expiry || "",
+    quantity,
+    unitPrice: 0,
+    unitCost: medicine.cost,
+    lineTotal: 0,
+    isBonus: true,
+  };
+
+  targetSale.bonusItems = Array.isArray(targetSale.bonusItems) ? targetSale.bonusItems : [];
+  let targetBonusIndex;
+  if (sourceSale.id === targetSale.id) {
+    sourceSale.bonusItems.splice(bonusIndex, 0, updatedBonus);
+    targetBonusIndex = bonusIndex;
+  } else {
+    targetSale.bonusItems.push(updatedBonus);
+    targetBonusIndex = targetSale.bonusItems.length - 1;
+  }
+
+  targetSale.customerId = customer.id;
+  targetSale.date = invoiceDate;
+  targetSale.updatedBy = currentUser.id;
+  targetSale.updatedAt = new Date().toISOString();
+  syncSaleLinkedDocuments(targetSale, customer);
+
+  if (sourceSale.id !== targetSale.id) {
+    sourceSale.updatedBy = currentUser.id;
+    sourceSale.updatedAt = new Date().toISOString();
+    const sourceCustomer = db.customers.find((item) => item.id === sourceSale.customerId);
+    if (sourceCustomer) syncSaleLinkedDocuments(sourceSale, sourceCustomer);
+  }
+
+  addAudit(currentUser, "sale-bonus:update", `${sourceSale.invoiceNumber} -> ${targetSale.invoiceNumber} ${medicine.name} x${quantity}`);
+  return { sale: targetSale, sourceSaleId: sourceSale.id, bonusIndex: targetBonusIndex };
+}
+
+function deleteSaleBonusItem(saleId, bonusIndex, currentUser) {
+  const { sale, bonus } = saleBonusRecord(saleId, bonusIndex);
+  const medicine = db.medicines.find((item) => item.id === bonus.medicineId);
+  if (medicine) medicine.stock += Number(bonus.quantity || 0);
+  sale.bonusItems.splice(bonusIndex, 1);
+  sale.updatedBy = currentUser.id;
+  sale.updatedAt = new Date().toISOString();
+  const customer = db.customers.find((item) => item.id === sale.customerId);
+  if (customer) syncSaleLinkedDocuments(sale, customer);
+  addAudit(currentUser, "sale-bonus:delete", `${sale.invoiceNumber} ${bonus.name} x${bonus.quantity}`);
+  return { sale, bonus };
 }
 
 function deleteSale(saleId, currentUser) {
@@ -1581,13 +1995,17 @@ function createExpense(body, currentUser, source = "expense") {
   const amount = moneyNumber(body.amount);
   if (!amount || amount <= 0) throwError("Expense amount must be greater than zero", 400);
   const account = requireAccount(body.accountId || defaultCashAccount().id);
-  const category = cleanText(body.category || "Other expenses");
+  const vendor = body.vendorId ? requireVendor(body.vendorId, { allowInactive: source !== "expense" }) : null;
+  const description = cleanText(body.description || body.category || "");
+  if (!description) throwError("Expense description is required", 400);
+  const category = cleanText(body.category || (source === "salary" ? "Salaries" : "Other expenses"));
   if (!db.expenseCategories.includes(category)) db.expenseCategories.push(category);
   const expense = {
     id: newId("exp"),
     expenseNumber: `EXP-${db.settings.nextExpense++}`,
-    date: body.date || dateOnly(),
+    date: normalizeDateOnly(body.date),
     category,
+    description,
     amount,
     method: cleanText(body.method || "Cash"),
     paidFromAccountId: account.id,
@@ -1599,18 +2017,19 @@ function createExpense(body, currentUser, source = "expense") {
     createdByName: currentUser.name,
     createdAt: new Date().toISOString(),
   };
+  if (vendor) expense.vendorId = vendor.id;
   expense.accountTransactionId = addAccountTransaction({
     accountId: account.id,
     date: expense.date,
     type: "withdrawal",
     source,
     sourceId: expense.id,
-    description: `${expense.expenseNumber} ${category}`,
+    description: `${expense.expenseNumber} ${description}`,
     amount: -amount,
     createdBy: currentUser.id,
   });
   db.expenses.push(expense);
-  addAudit(currentUser, "expense:create", `${expense.expenseNumber} ${category}`);
+  addAudit(currentUser, "expense:create", `${expense.expenseNumber} ${description}`);
   return expense;
 }
 
@@ -1659,6 +2078,7 @@ function createSalaryPayment(body, currentUser) {
   const expense = createExpense({
     date: salary.date,
     category: "Salaries",
+    description: `Salary payment for ${salary.employeeName} ${salary.month}`,
     amount: netPaid,
     method: salary.method,
     accountId: account.id,
@@ -1890,6 +2310,44 @@ function requireAccount(id) {
   return account;
 }
 
+function normalizePaymentMethod(value, fallback = "Cash") {
+  const method = cleanText(value || fallback);
+  const aliases = {
+    Credit: "Credit / On Account",
+    "On Account": "Credit / On Account",
+    "Credit/On Account": "Credit / On Account",
+  };
+  const normalized = aliases[method] || method;
+  return ["Cash", "Bank Transfer", "Cheque", "Other", "Credit / On Account"].includes(normalized) ? normalized : fallback;
+}
+
+function customerOutstandingBalance(customerId, options = {}) {
+  return roundMoney(db.sales
+    .filter((sale) => sale.customerId === customerId && sale.id !== options.excludeSaleId)
+    .reduce((sum, sale) => {
+      recalculateSalePaymentStatus(sale);
+      return sum + Number(sale.remainingBalance || 0);
+    }, 0));
+}
+
+function customerCreditLimitWarning(customerId, additionalDebt = 0, options = {}) {
+  const customer = db.customers.find((item) => item.id === customerId);
+  const creditLimit = moneyNumber(customer?.creditLimit) ?? 0;
+  if (!customer || creditLimit <= 0 || additionalDebt <= 0) return null;
+  const currentOutstanding = customerOutstandingBalance(customerId, options);
+  const projectedOutstanding = roundMoney(currentOutstanding + additionalDebt);
+  if (projectedOutstanding <= creditLimit) return null;
+  return {
+    customerId,
+    customerName: customer.name,
+    creditLimit,
+    currentOutstanding,
+    addedDebt: roundMoney(additionalDebt),
+    projectedOutstanding,
+    exceededBy: roundMoney(projectedOutstanding - creditLimit),
+  };
+}
+
 function normalizeMedicine(body, existingId, existingCreatedAt) {
   const required = ["name", "sku", "category", "batch", "supplierId", "expiry"];
   for (const field of required) {
@@ -1916,17 +2374,148 @@ function normalizeMedicine(body, existingId, existingCreatedAt) {
   };
 }
 
-function normalizePartner(body, prefix) {
+function normalizePartner(body, prefix, existing = {}) {
   if (!body.name || !body.phone) throwError("Name and phone are required", 400);
-  return {
-    id: newId(prefix === "supplier" ? "sup" : "cus"),
+  const partner = {
+    id: existing.id || newId(prefix === "supplier" ? "sup" : "cus"),
     name: cleanText(body.name),
-    type: cleanText(body.type || (prefix === "customer" ? "Customer" : "Supplier")),
+    type: cleanText(body.type || existing.type || (prefix === "customer" ? "Customer" : "Supplier")),
     phone: cleanText(body.phone),
     email: cleanText(body.email || ""),
     address: cleanText(body.address || ""),
-    createdAt: new Date().toISOString(),
+    createdAt: existing.createdAt || new Date().toISOString(),
   };
+  if (prefix === "customer") partner.creditLimit = moneyNumber(body.creditLimit) ?? 0;
+  return partner;
+}
+
+function normalizeProfitPartner(body, existing = {}) {
+  const name = cleanText(body.name || existing.name);
+  if (!name) throwError("Partner name is required", 400);
+  return normalizeProfitPartnerRecord({
+    id: existing.id || newId("partner"),
+    name,
+    createdAt: existing.createdAt || new Date().toISOString(),
+  });
+}
+
+function normalizeProfitPartnerRecord(partner) {
+  partner.id = cleanText(partner.id) || newId("partner");
+  partner.name = cleanText(partner.name || "Unnamed Partner");
+  partner.createdAt = partner.createdAt || new Date().toISOString();
+  delete partner.profit;
+  delete partner.percentage;
+  return partner;
+}
+
+function normalizePartnerProductLink(body, partnerId, existing = {}) {
+  const medicineId = cleanText(body.medicineId || body.productId || existing.medicineId || "");
+  const medicine = db.medicines.find((item) => item.id === medicineId);
+  if (!medicine) throwError("Valid medicine is required", 400);
+  const percentage = percentageNumber(body.percentage ?? existing.percentage);
+  if (!percentage || percentage <= 0 || percentage > 100) throwError("Partner percentage must be between 0 and 100", 400);
+  const duplicate = db.partnerProductLinks.find((link) => link.partnerId === partnerId && link.medicineId === medicine.id && link.id !== existing.id);
+  if (duplicate) throwError("This product is already linked to this partner", 409);
+  return normalizePartnerProductLinkRecord({
+    id: existing.id || newId("plink"),
+    partnerId,
+    medicineId: medicine.id,
+    percentage,
+    createdAt: existing.createdAt || new Date().toISOString(),
+  });
+}
+
+function normalizePartnerProductLinkRecord(link) {
+  link.id = cleanText(link.id) || newId("plink");
+  link.partnerId = cleanText(link.partnerId || "");
+  link.medicineId = cleanText(link.medicineId || link.productId || "");
+  link.percentage = percentageNumber(link.percentage);
+  link.createdAt = link.createdAt || new Date().toISOString();
+  delete link.productId;
+  delete link.profit;
+  return link;
+}
+
+function ensureUniqueProfitPartnerName(name, partnerId = "") {
+  const normalized = String(name || "").trim().toLowerCase();
+  if (!normalized) throwError("Partner name is required", 400);
+  if (db.partners.some((partner) => partner.id !== partnerId && partner.name.toLowerCase() === normalized)) {
+    throwError("A partner with this name already exists", 409);
+  }
+}
+
+function normalizeVendor(body, existing = {}) {
+  const name = cleanText(body.name || existing.name);
+  if (!name) throwError("Vendor name is required", 400);
+  return normalizeVendorRecord({
+    id: existing.id || newId("ven"),
+    name,
+    phone: body.phone ?? existing.phone ?? "",
+    type: body.type ?? body.activity ?? existing.type ?? "",
+    notes: body.notes ?? existing.notes ?? "",
+    active: body.active === undefined ? existing.active !== false : body.active !== false,
+    createdAt: existing.createdAt || new Date().toISOString(),
+  });
+}
+
+function normalizeVendorRecord(vendor) {
+  vendor.id = cleanText(vendor.id) || newId("ven");
+  vendor.name = cleanText(vendor.name || "Unnamed Vendor");
+  vendor.phone = cleanText(vendor.phone || "");
+  vendor.type = cleanText(vendor.type || vendor.activity || "");
+  vendor.notes = cleanText(vendor.notes || "");
+  vendor.active = vendor.active !== false;
+  vendor.createdAt = vendor.createdAt || new Date().toISOString();
+  delete vendor.activity;
+  return vendor;
+}
+
+function ensureUniqueVendorName(name, vendorId = "") {
+  const normalized = String(name || "").trim().toLowerCase();
+  if (!normalized) throwError("Vendor name is required", 400);
+  if (db.vendors.some((vendor) => vendor.id !== vendorId && vendor.name.toLowerCase() === normalized)) {
+    throwError("A vendor with this name already exists", 409);
+  }
+}
+
+function requireVendor(vendorId, options = {}) {
+  const id = cleanText(vendorId);
+  const vendor = db.vendors.find((item) => item.id === id);
+  if (!vendor) throwError("Vendor is required", 400);
+  if (vendor.active === false && !options.allowInactive) {
+    throwError("This vendor is inactive. Reactivate it or choose another vendor.", 400);
+  }
+  return vendor;
+}
+
+function vendorIdForExpense(source, expense) {
+  const existingVendorId = cleanText(expense.vendorId || "");
+  if (existingVendorId && !isLegacySystemVendorId(existingVendorId) && source.vendors.some((vendor) => vendor.id === existingVendorId)) {
+    return existingVendorId;
+  }
+
+  const vendorName = cleanText(expense.vendorName || expense.paidTo || "");
+  if (vendorName) {
+    const existing = source.vendors.find((vendor) => vendor.name.toLowerCase() === vendorName.toLowerCase());
+    if (existing) return existing.id;
+    const vendor = normalizeVendorRecord({
+      id: newId("ven"),
+      name: vendorName,
+      phone: "",
+      type: "Imported",
+      notes: "Created automatically from legacy expense paid-to text.",
+      active: true,
+      createdAt: new Date().toISOString(),
+    });
+    source.vendors.push(vendor);
+    return vendor.id;
+  }
+
+  return "";
+}
+
+function isLegacySystemVendorId(id) {
+  return ["ven-unassigned", "ven-payroll"].includes(String(id || ""));
 }
 
 function requirePermission(user, permission) {
@@ -1986,6 +2575,8 @@ function sendJson(response, statusCode, payload) {
 
 function sanitizeDatabase(source, user) {
   const canViewFinance = hasPermission(user, "viewAccounting") || hasPermission(user, "viewFinancialDashboard");
+  const canViewExpenses = canViewFinance || canAccessFeature(user, "expenses", source) || canAccessFeature(user, "vendors", source);
+  const canViewPartners = canAccessFeature(user, "partners", source);
   const availableFeatures = featureCatalog.filter((feature) => canAccessFeature(user, feature.key, source)).map((feature) => feature.key);
   return {
     settings: source.settings,
@@ -1996,6 +2587,9 @@ function sanitizeDatabase(source, user) {
     availableFeatures,
     suppliers: source.suppliers,
     customers: source.customers,
+    partners: canViewPartners ? source.partners : [],
+    partnerProductLinks: canViewPartners ? source.partnerProductLinks : [],
+    vendors: canViewExpenses ? source.vendors : [],
     medicines: source.medicines,
     purchases: source.purchases,
     sales: source.sales,
@@ -2121,6 +2715,12 @@ function nonNegativeNumber(value) {
   return Math.floor(number);
 }
 
+function percentageNumber(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number <= 0) return 0;
+  return Math.round(number * 100) / 100;
+}
+
 function moneyNumber(value) {
   const number = Number(value);
   if (!Number.isFinite(number) || number < 0) return null;
@@ -2141,6 +2741,15 @@ function normalizeDateOnly(value, fallback = dateOnly()) {
   const parsed = new Date(`${text}T00:00:00Z`);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(text) || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== text) {
     throwError("Invoice date must be a valid YYYY-MM-DD date", 400);
+  }
+  return text;
+}
+
+function coerceDateOnly(value) {
+  const text = String(value || "").slice(0, 10);
+  const parsed = new Date(`${text}T00:00:00Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text) || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== text) {
+    return "";
   }
   return text;
 }

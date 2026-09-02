@@ -4,18 +4,29 @@ let activeView = "dashboard";
 let inventoryFilter = "all";
 let selectedInvoiceId = null;
 let selectedPurchaseId = null;
+let selectedDebtCustomerId = null;
+let selectedDebtInvoiceId = null;
+let selectedPartnerId = null;
+let editingPartnerLinkId = null;
+let editingBonusRecord = null;
 let editingSaleId = null;
+let debtFilter = "all";
 let selectedImportFile = null;
 let saleItemRows = [];
 let saleItemSequence = 0;
 let bonusItemRows = [];
 let bonusItemSequence = 0;
 let selectedDocumentHtml = "";
+let quickVendorTarget = "vendorExpense";
+let partnerDetailsOpen = false;
+let partnerFormOpen = false;
+let partnerLinkFormOpen = false;
 let currentLanguage = localStorage.getItem("alnawaa_language") || "en";
 let currentTheme = localStorage.getItem("alnawaa_theme") || "dark";
 let alertsPanelExpanded = localStorage.getItem("alnawaa_alerts_expanded") !== "false";
 let dashboardMotion = null;
 let dashboardMotionLoading = false;
+let customerDebtsRenderDate = "";
 
 const translations = {
   ar: {
@@ -27,6 +38,7 @@ const translations = {
     Inventory: "المخزون",
     Sales: "المبيعات",
     Invoices: "الفواتير",
+    "Customer Debts": "ديون العملاء",
     Purchases: "المشتريات",
     Suppliers: "الموردون",
     Customers: "العملاء",
@@ -34,9 +46,25 @@ const translations = {
     Reports: "التقارير",
     Accounting: "المحاسبة",
     Expenses: "المصاريف",
+    Partners: "الشركاء",
+    "Add Partner": "إضافة شريك",
+    "Partner Details": "تفاصيل الشريك",
+    "Partner name": "اسم الشريك",
+    "Save partner": "حفظ الشريك",
+    "Update partner": "تحديث الشريك",
+    "Cancel edit": "إلغاء التعديل",
+    "Search partners": "البحث عن الشركاء",
+    "Linked Products": "المنتجات المرتبطة",
+    "Product profit share": "حصة أرباح المنتج",
+    "Add product link": "إضافة ربط منتج",
+    "Update link": "تحديث الربط",
+    "Gross Profit": "إجمالي الربح",
+    "Partner Share": "حصة الشريك",
+    "Linked product sales": "مبيعات المنتجات المرتبطة",
     Payroll: "الرواتب",
     Banking: "الصندوق والبنوك",
     Settings: "الإعدادات",
+    Theme: "السمة",
     Barcode: "الباركود",
     Payments: "المدفوعات",
     Delivery: "التسليم",
@@ -89,6 +117,7 @@ const iconPaths = {
   inventory: '<path d="m21 8-9-5-9 5 9 5 9-5Z"></path><path d="M3 8v8l9 5 9-5V8"></path><path d="M12 13v8"></path>',
   sales: '<circle cx="9" cy="21" r="1"></circle><circle cx="20" cy="21" r="1"></circle><path d="M1 1h4l2.7 13.4a2 2 0 0 0 2 1.6h7.7a2 2 0 0 0 2-1.6L21 6H6"></path>',
   invoices: '<path d="M7 3h10a2 2 0 0 1 2 2v16l-3-2-3 2-3-2-3 2V5a2 2 0 0 1 2-2Z"></path><path d="M9 8h6"></path><path d="M9 12h6"></path><path d="M9 16h4"></path>',
+  customerDebts: '<path d="M4 19V5a2 2 0 0 1 2-2h9l5 5v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"></path><path d="M14 3v5h5"></path><path d="M8 13h8"></path><path d="M8 17h5"></path><path d="M11 9H8"></path>',
   purchases: '<path d="M16 16V8a2 2 0 0 0-2-2h-2"></path><path d="M8 16V8a2 2 0 0 1 2-2h2"></path><path d="M3 16h18v4H3z"></path><path d="M7 16v-4h10v4"></path>',
   suppliers: '<path d="M3 21h18"></path><path d="M5 21V7l8-4v18"></path><path d="M19 21V11l-6-4"></path><path d="M9 9h1"></path><path d="M9 13h1"></path><path d="M9 17h1"></path>',
   customers: '<path d="M16 21v-2a4 4 0 0 0-8 0v2"></path><circle cx="12" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path>',
@@ -96,6 +125,7 @@ const iconPaths = {
   reports: '<path d="M3 3v18h18"></path><path d="M7 15v3"></path><path d="M12 10v8"></path><path d="M17 6v12"></path>',
   accounting: '<path d="M12 2v20"></path><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7H14a3.5 3.5 0 0 1 0 7H6"></path>',
   expenses: '<path d="M21 12V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h8"></path><path d="M16 16h6"></path><path d="M19 13v6"></path>',
+  partners: '<circle cx="9" cy="8" r="3"></circle><path d="M3.5 20a5.5 5.5 0 0 1 11 0"></path><circle cx="17" cy="10" r="2.5"></circle><path d="M15 20h5.5a4 4 0 0 0-3.5-4"></path>',
   payroll: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle><path d="M16 11h4"></path>',
   banking: '<path d="M3 21h18"></path><path d="m4 10 8-6 8 6"></path><path d="M6 10v7"></path><path d="M10 10v7"></path><path d="M14 10v7"></path><path d="M18 10v7"></path>',
   settings: '<path d="M12 15.5A3.5 3.5 0 1 0 12 8a3.5 3.5 0 0 0 0 7.5Z"></path><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.39 1.1V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.39H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.88l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-.6 1.7 1.7 0 0 0 .39-1.1V3a2 2 0 1 1 4 0v.09A1.7 1.7 0 0 0 15 4.6a1.7 1.7 0 0 0 1.88-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.14.37.36.7.6 1 .3.25.7.39 1.1.39H21a2 2 0 1 1 0 4h-.09A1.7 1.7 0 0 0 19.4 15Z"></path>',
@@ -119,6 +149,7 @@ const iconPaths = {
   clock: '<circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path>',
   hash: '<path d="M4 9h16"></path><path d="M4 15h16"></path><path d="M10 3 8 21"></path><path d="m16 3-2 18"></path>',
   pen: '<path d="M12 20h9"></path><path d="m16.5 3.5 4 4L8 20l-5 1 1-5 12.5-12.5Z"></path>',
+  trash: '<path d="M3 6h18"></path><path d="M8 6V4h8v2"></path><path d="M19 6l-1 15H6L5 6"></path><path d="M10 11v5"></path><path d="M14 11v5"></path>',
   phone: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.4 19.4 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.5c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2.1Z"></path>',
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="m3 7 9 6 9-6"></path>',
   location: '<path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"></path><circle cx="12" cy="10" r="3"></circle>',
@@ -152,9 +183,18 @@ const elements = {
   saleInvoiceTotal: document.getElementById("saleInvoiceTotal"),
   bonusItemsBody: document.getElementById("bonusItemsBody"),
   invoiceTable: document.getElementById("invoiceTable"),
+  debtSummaryCards: document.getElementById("debtSummaryCards"),
+  customerDebtTable: document.getElementById("customerDebtTable"),
+  agingReportCards: document.getElementById("agingReportCards"),
+  agingReportTable: document.getElementById("agingReportTable"),
+  customerDebtDetail: document.getElementById("customerDebtDetail"),
   purchaseTable: document.getElementById("purchaseTable"),
   supplierCards: document.getElementById("supplierCards"),
   customerCards: document.getElementById("customerCards"),
+  partnerCards: document.getElementById("partnerCards"),
+  partnerDetail: document.getElementById("partnerDetail"),
+  partnersListView: document.getElementById("partnersListView"),
+  partnerDetailsView: document.getElementById("partnerDetailsView"),
   userTable: document.getElementById("userTable"),
   moduleGrid: document.getElementById("moduleGrid"),
   auditLog: document.getElementById("auditLog"),
@@ -162,12 +202,14 @@ const elements = {
   financialReport: document.getElementById("financialReport"),
   salesBars: document.getElementById("salesBars"),
   expiryReport: document.getElementById("expiryReport"),
-  reorderReport: document.getElementById("reorderReport"),
+  bonusReportTable: document.getElementById("bonusReportTable"),
+  bonusReportTotal: document.getElementById("bonusReportTotal"),
   accountingSummary: document.getElementById("accountingSummary"),
   customerBalanceTable: document.getElementById("customerBalanceTable"),
   supplierBalanceTable: document.getElementById("supplierBalanceTable"),
   transactionTable: document.getElementById("transactionTable"),
-  expenseTable: document.getElementById("expenseTable"),
+  generalExpenseTable: document.getElementById("generalExpenseTable"),
+  vendorExpenseTable: document.getElementById("vendorExpenseTable"),
   salaryTable: document.getElementById("salaryTable"),
   bankAccountCards: document.getElementById("bankAccountCards"),
   withdrawalTable: document.getElementById("withdrawalTable"),
@@ -181,6 +223,8 @@ const elements = {
   paymentDialog: document.getElementById("paymentDialog"),
   supplierPaymentDialog: document.getElementById("supplierPaymentDialog"),
   deliveryDialog: document.getElementById("deliveryDialog"),
+  bonusReportEditDialog: document.getElementById("bonusReportEditDialog"),
+  quickVendorDialog: document.getElementById("quickVendorDialog"),
   documentDialog: document.getElementById("documentDialog"),
   documentTitle: document.getElementById("documentTitle"),
   documentPreview: document.getElementById("documentPreview"),
@@ -197,6 +241,11 @@ document.addEventListener("DOMContentLoaded", () => {
   bindDepthInteractions();
   bindBaseEvents();
   checkSession();
+  setInterval(() => {
+    const today = currentDateOnly();
+    if (state && today !== customerDebtsRenderDate) renderCustomerDebts();
+  }, 60000);
+  window.addEventListener("resize", fitAgingOverdueBalanceAmount);
 });
 
 function decorateNavigation() {
@@ -205,9 +254,8 @@ function decorateNavigation() {
     const translatedLabel = t(label);
     button.dataset.label = label;
     button.setAttribute("aria-label", translatedLabel);
-    button.dataset.tooltip = translatedLabel;
     const iconName = button.dataset.icon || button.dataset.view || "dashboard";
-    button.innerHTML = `<span class="nav-icon">${iconSvg(iconName)}</span><span class="nav-tooltip" role="tooltip">${escapeHtml(translatedLabel)}</span>`;
+    button.innerHTML = `<span class="nav-icon">${iconSvg(iconName)}</span><span class="nav-label">${escapeHtml(translatedLabel)}</span>`;
   });
 }
 
@@ -240,7 +288,9 @@ function renderTopbarActions() {
   for (const [id, icon, label] of actions) {
     const button = document.getElementById(id);
     if (!button) continue;
-    button.innerHTML = iconSvg(icon);
+    button.innerHTML = id === "themeToggle"
+      ? `<span class="nav-icon">${iconSvg(icon)}</span><span class="nav-label">${escapeHtml(t(button.dataset.label || "Theme"))}</span>`
+      : iconSvg(icon);
     button.title = t(label);
     button.setAttribute("aria-label", t(label));
   }
@@ -506,6 +556,8 @@ function bindBaseEvents() {
   document.getElementById("closeSupplierPaymentDialog").addEventListener("click", () => elements.supplierPaymentDialog.close());
   document.getElementById("cancelSupplierPayment").addEventListener("click", () => elements.supplierPaymentDialog.close());
   document.getElementById("closeDeliveryDialog").addEventListener("click", () => elements.deliveryDialog.close());
+  document.getElementById("closeBonusReportEditDialog").addEventListener("click", closeBonusReportEditor);
+  document.getElementById("cancelBonusReportEdit").addEventListener("click", closeBonusReportEditor);
   document.getElementById("closeDocumentDialog").addEventListener("click", () => elements.documentDialog.close());
   document.getElementById("closeReceiptDialog").addEventListener("click", () => elements.receiptDialog.close());
   document.getElementById("printDocument").addEventListener("click", printCurrentDocument);
@@ -546,6 +598,10 @@ function bindBaseEvents() {
   elements.saleItemsBody.addEventListener("input", handleSaleItemInput);
   elements.saleItemsBody.addEventListener("change", handleSaleItemInput);
   elements.saleItemsBody.addEventListener("click", handleSaleItemClick);
+  ["saleCustomer", "saleDueDate", "saleInitialPayment", "salePaymentMethod"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("input", updateSaleTotals);
+    document.getElementById(id)?.addEventListener("change", updateSaleTotals);
+  });
   if (elements.bonusItemsBody) {
     elements.bonusItemsBody.addEventListener("input", handleBonusItemInput);
     elements.bonusItemsBody.addEventListener("change", handleBonusItemInput);
@@ -557,11 +613,30 @@ function bindBaseEvents() {
   bindBarcodeInput("purchaseBarcode", fillPurchaseFromBarcode);
   document.getElementById("supplierForm").addEventListener("submit", saveSupplier);
   document.getElementById("customerForm").addEventListener("submit", saveCustomer);
+  document.getElementById("cancelCustomerEdit").addEventListener("click", resetCustomerForm);
+  document.getElementById("partnerForm")?.addEventListener("submit", savePartner);
+  document.getElementById("cancelPartnerEdit")?.addEventListener("click", () => {
+    resetPartnerForm();
+    renderPartners();
+  });
+  document.getElementById("openPartnerForm")?.addEventListener("click", openPartnerForm);
+  document.getElementById("backToPartners")?.addEventListener("click", closePartnerDetails);
+  document.getElementById("partnerSearch")?.addEventListener("input", renderPartners);
   document.getElementById("userForm").addEventListener("submit", saveUser);
   document.getElementById("paymentForm").addEventListener("submit", saveCustomerPayment);
+  document.getElementById("debtPaymentForm")?.addEventListener("submit", saveDebtPayment);
   document.getElementById("supplierPaymentForm").addEventListener("submit", saveSupplierPayment);
   document.getElementById("deliveryForm").addEventListener("submit", saveDeliveryReceipt);
+  document.getElementById("bonusReportEditForm").addEventListener("submit", saveBonusReportEdit);
+  document.getElementById("bonusEditInvoice").addEventListener("change", syncBonusEditorFromInvoice);
   document.getElementById("expenseForm").addEventListener("submit", saveExpense);
+  document.getElementById("vendorExpenseForm").addEventListener("submit", saveVendorExpense);
+  document.getElementById("vendorExpenseVendorSearch").addEventListener("input", () => syncVendorPickerSelection("vendorExpense"));
+  document.getElementById("vendorExpenseVendorSearch").addEventListener("change", () => syncVendorPickerSelection("vendorExpense"));
+  document.getElementById("openQuickVendorDialog").addEventListener("click", () => openQuickVendorDialog("vendorExpense"));
+  document.getElementById("quickVendorForm").addEventListener("submit", saveQuickVendor);
+  document.getElementById("closeQuickVendorDialog").addEventListener("click", closeQuickVendorDialog);
+  document.getElementById("cancelQuickVendor").addEventListener("click", closeQuickVendorDialog);
   document.getElementById("salaryForm").addEventListener("submit", saveSalary);
   document.getElementById("withdrawalForm").addEventListener("submit", saveWithdrawal);
   document.getElementById("transferForm").addEventListener("submit", saveTransfer);
@@ -573,6 +648,25 @@ function bindBaseEvents() {
   ["reportDateFrom", "reportDateTo", "reportCustomer", "reportSupplier"].forEach((id) => {
     document.getElementById(id).addEventListener("input", renderReports);
   });
+  ["bonusReportCustomer", "bonusReportProduct", "bonusReportDateFrom", "bonusReportDateTo"].forEach((id) => {
+    document.getElementById(id).addEventListener("input", renderBonusReport);
+    document.getElementById(id).addEventListener("change", renderBonusReport);
+  });
+  document.getElementById("clearBonusReportFilters").addEventListener("click", clearBonusReportFilters);
+  ["debtSearch", "debtSort", "debtPaymentCustomer", "debtPaymentInvoice"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("input", handleDebtControlChange);
+    document.getElementById(id)?.addEventListener("change", handleDebtControlChange);
+  });
+  document.querySelectorAll("[data-debt-filter]").forEach((button) => {
+    button.addEventListener("click", () => {
+      debtFilter = button.dataset.debtFilter;
+      document.querySelectorAll("[data-debt-filter]").forEach((item) => item.classList.remove("active"));
+      button.classList.add("active");
+      renderCustomerDebts();
+    });
+  });
+  document.getElementById("printSelectedStatement")?.addEventListener("click", printSelectedCustomerStatement);
+  document.getElementById("openCustomerStatement")?.addEventListener("click", printSelectedCustomerStatement);
 }
 
 async function checkSession() {
@@ -688,9 +782,11 @@ function render() {
   renderInventory();
   renderSales();
   renderInvoices();
+  renderCustomerDebts();
   renderPurchases();
   renderSuppliers();
   renderCustomers();
+  renderPartners();
   renderUsers();
   renderReports();
   renderAccounting();
@@ -845,24 +941,29 @@ function hydrateSelects() {
       return optionMarkup(medicine.id, label);
     })
     .join("");
-  const categoryOptions = state.expenseCategories.map((category) => optionMarkup(category, category)).join("");
-
   setSelectOptions("medicineSupplier", supplierOptions);
   setSelectOptions("purchaseSupplier", supplierOptions);
   setSelectOptions("saleCustomer", customerOptions);
   setSelectOptions("purchaseMedicine", medicineOptions);
   setSelectOptions("salePaymentAccount", accountOptions);
+  setSelectOptions("debtPaymentAccount", accountOptions);
+  setSelectOptions("debtPaymentCustomer", customerOptions);
   setSelectOptions("purchasePaymentAccount", accountOptions);
   setSelectOptions("supplierPaymentAccount", accountOptions);
   setSelectOptions("paymentAccount", accountOptions);
   setSelectOptions("expenseAccount", accountOptions);
+  setSelectOptions("vendorExpenseAccount", accountOptions);
+  hydrateVendorPicker("vendorExpense");
   setSelectOptions("salaryAccount", accountOptions);
   setSelectOptions("withdrawalAccount", accountOptions);
   setSelectOptions("transferFrom", accountOptions);
   setSelectOptions("transferTo", accountOptions);
-  setSelectOptions("expenseCategory", categoryOptions);
   setSelectOptions("reportCustomer", allCustomerOptions);
   setSelectOptions("reportSupplier", allSupplierOptions);
+  setSelectOptions("bonusReportCustomer", `<option value="">All customers / companies</option>${customerOptions}`);
+  setSelectOptions("bonusReportProduct", `<option value="">All products</option>${medicineOptions}`);
+  setSelectOptions("bonusEditCustomer", customerOptions);
+  setSelectOptions("bonusEditProduct", medicineOptions);
 }
 
 function setSelectOptions(id, html) {
@@ -871,6 +972,34 @@ function setSelectOptions(id, html) {
   const current = select.value;
   select.innerHTML = html;
   if ([...select.options].some((option) => option.value === current)) select.value = current;
+}
+
+function hydrateVendorPicker(prefix) {
+  const datalist = document.getElementById(`${prefix}VendorOptions`);
+  if (!datalist) return;
+  datalist.innerHTML = activeVendors()
+    .map((vendor) => `<option value="${escapeHtml(vendor.name)}" label="${escapeHtml(vendor.type || vendor.phone || "Vendor")}"></option>`)
+    .join("");
+  syncVendorPickerSelection(prefix);
+}
+
+function syncVendorPickerSelection(prefix) {
+  const input = document.getElementById(`${prefix}VendorSearch`);
+  const hidden = document.getElementById(`${prefix}VendorId`);
+  if (!input || !hidden) return "";
+  const value = input.value.trim().toLowerCase();
+  const vendor = activeVendors().find((item) => item.name.toLowerCase() === value);
+  hidden.value = vendor?.id || "";
+  return hidden.value;
+}
+
+function selectVendorInPicker(id, prefix = "vendorExpense") {
+  const vendor = findVendor(id);
+  const input = document.getElementById(`${prefix}VendorSearch`);
+  const hidden = document.getElementById(`${prefix}VendorId`);
+  if (!vendor || !input || !hidden) return;
+  input.value = vendor.name;
+  hidden.value = vendor.id;
 }
 
 function createSaleItemRow(data = {}) {
@@ -980,6 +1109,39 @@ function updateSaleTotals() {
   const populatedRows = saleItemRows.filter((row) => row.medicineId).length;
   document.getElementById("saleItemsCount").textContent = populatedRows === 1 ? "1 item" : `${populatedRows} items`;
   elements.saleInvoiceTotal.textContent = formatMoney(total);
+  updateSaleCreditSummary(total);
+}
+
+function updateSaleCreditSummary(total) {
+  const summary = document.getElementById("saleCreditSummary");
+  if (!summary || !state) return;
+  const customer = state.customers.find((item) => item.id === getValue("saleCustomer"));
+  if (!customer) {
+    summary.innerHTML = "";
+    return;
+  }
+
+  const editingSale = editingSaleId ? state.sales.find((sale) => sale.id === editingSaleId) : null;
+  const existingBalance = customerBalances().find((item) => item.customerId === customer.id)?.balance || 0;
+  const balanceWithoutEditedInvoice = editingSale?.customerId === customer.id
+    ? roundMoney(Math.max(existingBalance - Number(editingSale.remainingBalance || 0), 0))
+    : existingBalance;
+  const paidNow = editingSale ? Number(editingSale.totalPaid || 0) : getNumber("saleInitialPayment");
+  const projectedInvoiceDebt = roundMoney(Math.max(Number(total || 0) - paidNow, 0));
+  const projectedBalance = roundMoney(balanceWithoutEditedInvoice + projectedInvoiceDebt);
+  const creditLimit = Number(customer.creditLimit || 0);
+  const exceededBy = creditLimit > 0 ? roundMoney(Math.max(projectedBalance - creditLimit, 0)) : 0;
+  const dueDate = getValue("saleDueDate") || getValue("saleDate") || currentDateOnly();
+  const tone = exceededBy > 0 ? " is-warning" : projectedInvoiceDebt > 0 ? " is-credit" : "";
+
+  summary.innerHTML = `
+    <div class="debt-limit-preview${tone}">
+      <span>Projected customer balance</span>
+      <strong>${formatMoney(projectedBalance)}</strong>
+      <small>Invoice debt ${formatMoney(projectedInvoiceDebt)} | Due ${formatDate(dueDate)} | ${creditLimit > 0 ? `Limit ${formatMoney(creditLimit)}` : "No credit limit"}</small>
+      ${exceededBy > 0 ? `<small class="danger-text">Credit limit exceeded by ${formatMoney(exceededBy)}</small>` : ""}
+    </div>
+  `;
 }
 
 function saleItemLineTotal(row) {
@@ -1380,14 +1542,14 @@ function renderSales() {
 function renderInvoices() {
   const term = getSearchTerm();
   const invoices = [...state.sales]
-    .filter((sale) => matchesSearch([sale.invoiceNumber, customerName(sale.customerId), saleItemsLabel(sale), bonusItemsLabel(sale), sale.paymentStatus], term))
+    .filter((sale) => matchesSearch([sale.invoiceNumber, customerName(sale.customerId), saleItemsLabel(sale), bonusItemsLabel(sale), sale.paymentStatus, sale.paymentMethod, saleDueDate(sale)], term))
     .sort((a, b) => b.date.localeCompare(a.date));
 
   elements.invoiceTable.innerHTML = invoices.length
     ? invoices.map((sale) => `
         <tr>
           <td><strong>${escapeHtml(sale.invoiceNumber)}</strong></td>
-          <td>${formatDate(sale.date)}</td>
+          <td>${formatDate(sale.date)}<br><span class="subtle">Due ${formatDate(saleDueDate(sale))}</span></td>
           <td>${escapeHtml(customerName(sale.customerId))}</td>
           <td>${formatMoney(sale.total)}<br><span class="subtle">Paid ${formatMoney(sale.totalPaid || 0)} | Due ${formatMoney(sale.remainingBalance || 0)}</span></td>
           <td>${paymentPill(sale.paymentStatus)}</td>
@@ -1410,6 +1572,177 @@ function renderInvoices() {
       openPaymentDialog();
     });
   });
+}
+
+function renderCustomerDebts() {
+  if (!elements.customerDebtTable) return;
+  customerDebtsRenderDate = currentDateOnly();
+  const allRows = customerDebtRows();
+  if (!selectedDebtCustomerId || !allRows.some((row) => row.customerId === selectedDebtCustomerId)) {
+    selectedDebtCustomerId = allRows.find((row) => row.balance > 0)?.customerId || allRows[0]?.customerId || "";
+    selectedDebtInvoiceId = null;
+  }
+
+  renderDebtSummary(allRows);
+  renderAgingReport();
+  hydrateDebtPaymentInvoices();
+
+  const rows = filteredCustomerDebtRows(allRows);
+  elements.customerDebtTable.innerHTML = rows.length
+    ? rows.map((row) => {
+        const status = customerDebtStatus(row);
+        return `
+          <tr class="${row.customerId === selectedDebtCustomerId ? "selected-row" : ""}">
+            <td><strong>${escapeHtml(row.customerName)}</strong><br><span class="subtle">${escapeHtml(row.phone || "")}</span></td>
+            <td>${formatMoney(row.totalDebt)}<br><span class="subtle">Limit ${formatMoney(row.creditLimit || 0)}</span></td>
+            <td>${formatMoney(row.totalPaid)}</td>
+            <td>${formatMoney(row.balance)}${row.exceededBy > 0 ? `<br><span class="danger-text">Over by ${formatMoney(row.exceededBy)}</span>` : ""}</td>
+            <td>${row.nearestDueDate ? formatDate(row.nearestDueDate) : "N/A"}</td>
+            <td>${pill(status.label, status.tone)}</td>
+          </tr>
+        `;
+      }).join("")
+    : emptyTableRow("No customer debts match these filters.", 6);
+
+  renderCustomerDebtDetail();
+}
+
+function renderDebtSummary(rows) {
+  const openRows = rows.filter((row) => row.balance > 0);
+  const totalDebt = rows.reduce((sum, row) => sum + row.totalDebt, 0);
+  const totalPaid = rows.reduce((sum, row) => sum + row.totalPaid, 0);
+  const outstanding = rows.reduce((sum, row) => sum + row.balance, 0);
+  const overdue = rows.reduce((sum, row) => sum + row.overdueAmount, 0);
+  const overLimit = rows.filter((row) => row.exceededBy > 0).length;
+  elements.debtSummaryCards.innerHTML = [
+    ["Total customer debt", formatMoney(totalDebt)],
+    ["Total paid", formatMoney(totalPaid)],
+    ["Outstanding", formatMoney(outstanding)],
+    ["Overdue", formatMoney(overdue)],
+    ["Open customers", String(openRows.length)],
+    ["Over credit limit", String(overLimit)],
+  ].map(reportCard).join("");
+}
+
+function renderAgingReport() {
+  const openInvoices = state.sales.filter((sale) => Number(sale.remainingBalance || 0) > 0);
+  const today = currentDateOnly();
+  const overdueInvoices = openInvoices.filter((sale) => daysBetween(today, saleDueDate(sale)) > 0);
+  const dueSoonInvoices = openInvoices.filter((sale) => {
+    const daysUntilDue = daysBetween(saleDueDate(sale), today);
+    return daysUntilDue >= 0 && daysUntilDue <= 7;
+  });
+  elements.agingReportCards.innerHTML = [
+    ["Open invoices", String(openInvoices.length)],
+    ["Due soon", String(dueSoonInvoices.length)],
+    ["Overdue invoices", String(overdueInvoices.length)],
+    ["Overdue balance", formatMoney(overdueInvoices.reduce((sum, sale) => sum + Number(sale.remainingBalance || 0), 0))],
+  ].map(reportCard).join("");
+  elements.agingReportCards.lastElementChild?.classList.add("aging-overdue-balance");
+  requestAnimationFrame(fitAgingOverdueBalanceAmount);
+
+  const invoiceRows = [...openInvoices]
+    .sort((a, b) => a.date.localeCompare(b.date) || customerName(a.customerId).localeCompare(customerName(b.customerId)))
+    .map((sale) => {
+      const age = Math.max(daysBetween(today, sale.date), 0);
+      return `
+        <tr>
+          <td>${escapeHtml(customerName(sale.customerId))}</td>
+          <td>${age} ${age === 1 ? "day" : "days"}</td>
+          <td>1</td>
+        </tr>
+      `;
+    }).join("");
+
+  elements.agingReportTable.innerHTML = invoiceRows || emptyTableRow("No open invoices.", 3);
+}
+
+function fitAgingOverdueBalanceAmount() {
+  const amount = elements.agingReportCards?.querySelector(".aging-overdue-balance strong");
+  const container = amount?.parentElement;
+  if (!amount || !container || container.clientWidth === 0) return;
+
+  amount.style.fontSize = "";
+  amount.style.whiteSpace = "nowrap";
+  let fontSize = parseFloat(getComputedStyle(amount).fontSize);
+  const minimumFontSize = 14;
+
+  while (amount.scrollWidth > amount.clientWidth && fontSize > minimumFontSize) {
+    fontSize = Math.max(minimumFontSize, fontSize - 0.5);
+    amount.style.fontSize = `${fontSize}px`;
+  }
+}
+
+function renderCustomerDebtDetail() {
+  if (!elements.customerDebtDetail) return;
+  const customer = state.customers.find((item) => item.id === selectedDebtCustomerId);
+  if (!customer) {
+    elements.customerDebtDetail.innerHTML = `<div class="empty-state">Select a customer to view debt details.</div>`;
+    return;
+  }
+
+  const row = customerDebtRows().find((item) => item.customerId === customer.id) || emptyCustomerDebtRow(customer);
+  const invoices = state.sales
+    .filter((sale) => sale.customerId === customer.id)
+    .sort((a, b) => (saleDueDate(a) || a.date).localeCompare(saleDueDate(b) || b.date));
+  const payments = state.customerPayments
+    .filter((payment) => payment.customerId === customer.id)
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const creditLabel = customerCreditLimitLabel(row);
+
+  elements.customerDebtDetail.innerHTML = `
+    <div class="debt-detail-summary">
+      ${[
+        ["Outstanding", formatMoney(row.balance)],
+        ["Credit limit", row.creditLimit > 0 ? formatMoney(row.creditLimit) : "No limit"],
+        ["Credit status", creditLabel],
+        ["Open invoices", String(row.openInvoices.length)],
+      ].map(reportCard).join("")}
+    </div>
+    <div class="debt-detail-contact">
+      <strong>${escapeHtml(customer.name)}</strong>
+      <span>${escapeHtml(customer.phone || "")}</span>
+      <span>${escapeHtml(customer.email || "No email")}</span>
+      <span>${escapeHtml(customer.address || "No address")}</span>
+    </div>
+    <h4>Invoices</h4>
+    <div class="table-wrap compact debt-detail-table">
+      <table>
+        <thead><tr><th>Invoice</th><th>Date</th><th>Age</th><th>Due</th><th>Total</th><th>Paid</th><th>Remaining</th></tr></thead>
+        <tbody>
+          ${invoices.length ? invoices.map((sale) => `
+            <tr>
+              <td><strong>${escapeHtml(sale.invoiceNumber)}</strong></td>
+              <td>${formatDate(sale.date)}</td>
+              <td>${invoiceAgeLabel(sale.date)}</td>
+              <td>${formatDate(saleDueDate(sale))}</td>
+              <td>${formatMoney(sale.total)}</td>
+              <td>${formatMoney(sale.totalPaid || 0)}</td>
+              <td>${formatMoney(sale.remainingBalance || 0)}</td>
+            </tr>
+          `).join("") : emptyTableRow("No invoices for this customer.", 7)}
+        </tbody>
+      </table>
+    </div>
+    <h4>Payments</h4>
+    <div class="table-wrap compact debt-detail-table">
+      <table>
+        <thead><tr><th>Receipt</th><th>Date</th><th>Invoice</th><th>Amount</th><th>Method</th></tr></thead>
+        <tbody>
+          ${payments.length ? payments.map((payment) => `
+            <tr>
+              <td><strong>${escapeHtml(payment.receiptNumber)}</strong></td>
+              <td>${formatDate(payment.date)}</td>
+              <td>${escapeHtml(payment.invoiceNumber || "")}</td>
+              <td>${formatMoney(payment.amount)}</td>
+              <td>${escapeHtml(payment.method || "")}</td>
+            </tr>
+          `).join("") : emptyTableRow("No payments for this customer.", 5)}
+        </tbody>
+      </table>
+    </div>
+  `;
+
 }
 
 function bindSaleTableActions(container) {
@@ -1501,13 +1834,21 @@ function renderCustomers() {
         const balance = balances.find((item) => item.customerId === customer.id);
         return entityCard(
           customer,
-          `${customerSales(customer.id)} invoices | Balance ${formatMoney(balance?.balance || 0)}`,
-          `<button class="mini-button" type="button" data-print-customer-receipt="${customer.id}">Print Receipt</button>
+          `${customerSales(customer.id)} invoices | Balance ${formatMoney(balance?.balance || 0)} | Limit ${formatMoney(customer.creditLimit || 0)}`,
+          `<button class="mini-button" type="button" data-edit-customer="${customer.id}">Edit</button>
+          <button class="mini-button" type="button" data-open-customer-debt="${customer.id}">Debts</button>
+          <button class="mini-button" type="button" data-print-customer-receipt="${customer.id}">Print Receipt</button>
           <button class="mini-button danger" type="button" data-delete-customer="${customer.id}">Delete</button>`
         );
       }).join("")
     : `<div class="empty-state">No customers match this search.</div>`;
 
+  elements.customerCards.querySelectorAll("[data-edit-customer]").forEach((button) => {
+    button.addEventListener("click", () => editCustomer(button.dataset.editCustomer));
+  });
+  elements.customerCards.querySelectorAll("[data-open-customer-debt]").forEach((button) => {
+    button.addEventListener("click", () => selectDebtCustomer(button.dataset.openCustomerDebt, { openView: true }));
+  });
   elements.customerCards.querySelectorAll("[data-print-customer-receipt]").forEach((button) => {
     button.addEventListener("click", () => printCustomerReceipt(button.dataset.printCustomerReceipt));
   });
@@ -1601,20 +1942,146 @@ function renderReports() {
       `).join("")
     : emptyTableRow("No batches expiring in the next 180 days.", 4);
 
-  const reorder = state.medicines.filter((medicine) => medicine.stock <= medicine.reorderLevel).sort((a, b) => a.stock - b.stock);
-  elements.reorderReport.innerHTML = reorder.length
-    ? reorder.map((medicine) => {
-        const suggested = Math.max(medicine.reorderLevel * 2 - medicine.stock, medicine.reorderLevel);
-        return `
-          <tr>
-            <td>${escapeHtml(medicine.name)}</td>
-            <td>${medicine.stock}</td>
-            <td>${medicine.reorderLevel}</td>
-            <td>${suggested}</td>
-          </tr>
-        `;
-      }).join("")
-    : emptyTableRow("No reorder needed right now.", 4);
+  renderBonusReport();
+}
+
+function bonusReportRecords() {
+  const records = [];
+  for (const sale of state.sales || []) {
+    (sale.bonusItems || []).forEach((bonus, bonusIndex) => {
+      records.push({ sale, bonus, bonusIndex });
+    });
+  }
+  return records;
+}
+
+function filteredBonusReportRecords() {
+  const customerId = getValue("bonusReportCustomer");
+  const medicineId = getValue("bonusReportProduct");
+  const from = getValue("bonusReportDateFrom");
+  const to = getValue("bonusReportDateTo");
+  return bonusReportRecords()
+    .filter(({ sale, bonus }) => (
+      (!customerId || sale.customerId === customerId)
+      && (!medicineId || bonus.medicineId === medicineId)
+      && inDateRange(sale.date, from, to)
+    ))
+    .sort((left, right) => right.sale.date.localeCompare(left.sale.date)
+      || right.sale.invoiceNumber.localeCompare(left.sale.invoiceNumber)
+      || left.bonusIndex - right.bonusIndex);
+}
+
+function renderBonusReport() {
+  if (!elements.bonusReportTable || !elements.bonusReportTotal) return;
+  const records = filteredBonusReportRecords();
+  const total = records.reduce((sum, { bonus }) => sum + Number(bonus.quantity || 0), 0);
+  elements.bonusReportTotal.textContent = `${total} ${total === 1 ? "unit" : "units"}`;
+  elements.bonusReportTable.innerHTML = records.length
+    ? records.map(({ sale, bonus, bonusIndex }) => `
+        <tr>
+          <td>${escapeHtml(customerName(sale.customerId))}</td>
+          <td>${escapeHtml(bonus.name || medicineName(bonus.medicineId))}</td>
+          <td>${escapeHtml(sale.invoiceNumber)}</td>
+          <td>${formatDate(sale.date)}</td>
+          <td>${Number(bonus.quantity || 0)}</td>
+          <td>
+            <div class="bonus-report-actions">
+              <button class="table-icon-button" type="button" data-edit-bonus-sale="${escapeHtml(sale.id)}" data-bonus-index="${bonusIndex}" title="Edit" aria-label="Edit">
+                ${iconSvg("pen")}
+              </button>
+              <button class="table-icon-button danger" type="button" data-delete-bonus-sale="${escapeHtml(sale.id)}" data-bonus-index="${bonusIndex}" title="Delete" aria-label="Delete">
+                ${iconSvg("trash")}
+              </button>
+            </div>
+          </td>
+        </tr>
+      `).join("")
+    : emptyTableRow("No bonus records match the selected filters.", 6);
+
+  elements.bonusReportTable.querySelectorAll("[data-edit-bonus-sale]").forEach((button) => {
+    button.addEventListener("click", () => openBonusReportEditor(button.dataset.editBonusSale, Number(button.dataset.bonusIndex)));
+  });
+  elements.bonusReportTable.querySelectorAll("[data-delete-bonus-sale]").forEach((button) => {
+    button.addEventListener("click", () => deleteBonusReportRecord(button.dataset.deleteBonusSale, Number(button.dataset.bonusIndex)));
+  });
+}
+
+function clearBonusReportFilters() {
+  ["bonusReportCustomer", "bonusReportProduct", "bonusReportDateFrom", "bonusReportDateTo"].forEach((id) => {
+    document.getElementById(id).value = "";
+  });
+  renderBonusReport();
+}
+
+function bonusReportRecord(saleId, bonusIndex) {
+  const sale = state.sales.find((item) => item.id === saleId);
+  const bonus = sale?.bonusItems?.[bonusIndex];
+  return sale && bonus ? { sale, bonus, bonusIndex } : null;
+}
+
+function openBonusReportEditor(saleId, bonusIndex) {
+  const record = bonusReportRecord(saleId, bonusIndex);
+  if (!record) return toast("Bonus record not found.");
+  editingBonusRecord = { saleId, bonusIndex };
+  const invoiceOptions = state.sales.map((sale) => optionMarkup(
+    sale.id,
+    `${sale.invoiceNumber} — ${customerName(sale.customerId)} — ${formatDate(sale.date)}`,
+  )).join("");
+  setSelectOptions("bonusEditInvoice", invoiceOptions);
+  document.getElementById("bonusEditInvoice").value = saleId;
+  document.getElementById("bonusEditCustomer").value = record.sale.customerId;
+  document.getElementById("bonusEditProduct").value = record.bonus.medicineId;
+  document.getElementById("bonusEditDate").value = record.sale.date;
+  document.getElementById("bonusEditQuantity").value = record.bonus.quantity;
+  elements.bonusReportEditDialog.showModal();
+}
+
+function syncBonusEditorFromInvoice() {
+  const sale = state.sales.find((item) => item.id === getValue("bonusEditInvoice"));
+  if (!sale) return;
+  document.getElementById("bonusEditCustomer").value = sale.customerId;
+  document.getElementById("bonusEditDate").value = sale.date;
+}
+
+function closeBonusReportEditor() {
+  editingBonusRecord = null;
+  if (elements.bonusReportEditDialog.open) elements.bonusReportEditDialog.close();
+}
+
+async function saveBonusReportEdit(event) {
+  event.preventDefault();
+  if (!editingBonusRecord) return;
+  const { saleId, bonusIndex } = editingBonusRecord;
+  try {
+    await api(`/api/sales/${encodeURIComponent(saleId)}/bonus-items/${bonusIndex}`, {
+      method: "PUT",
+      body: {
+        customerId: getValue("bonusEditCustomer"),
+        medicineId: getValue("bonusEditProduct"),
+        invoiceId: getValue("bonusEditInvoice"),
+        date: getValue("bonusEditDate"),
+        quantity: getNumber("bonusEditQuantity"),
+      },
+    });
+    closeBonusReportEditor();
+    await reloadData();
+    toast("Invoice bonus updated.");
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function deleteBonusReportRecord(saleId, bonusIndex) {
+  const record = bonusReportRecord(saleId, bonusIndex);
+  if (!record) return toast("Bonus record not found.");
+  if (!confirm(`Delete ${record.bonus.quantity} bonus unit(s) of ${record.bonus.name} from ${record.sale.invoiceNumber}?`)) return;
+  try {
+    await api(`/api/sales/${encodeURIComponent(saleId)}/bonus-items/${bonusIndex}`, { method: "DELETE" });
+    await reloadData();
+    toast("Invoice bonus deleted and stock restored.");
+  } catch (error) {
+    toast(error.message);
+  }
 }
 
 function reportCard([label, value]) {
@@ -1690,21 +2157,222 @@ function renderAccounting() {
 
 function renderExpenses() {
   const expenses = [...state.expenses].sort((a, b) => b.date.localeCompare(a.date));
-  elements.expenseTable.innerHTML = expenses.length
-    ? expenses.map((expense) => `
+  const generalExpenses = expenses.filter((expense) => !expense.vendorId);
+  const vendorExpenses = expenses.filter((expense) => expense.vendorId);
+
+  elements.generalExpenseTable.innerHTML = generalExpenses.length
+    ? generalExpenses.map((expense) => `
         <tr>
           <td>${formatDate(expense.date)}</td>
-          <td>${escapeHtml(expense.category)}</td>
+          <td>${escapeHtml(expenseDescription(expense))}</td>
           <td>${formatMoney(expense.amount)}</td>
+          <td>${escapeHtml(expense.method || "")}</td>
           <td>${escapeHtml(expense.paidFromAccountName)}</td>
           <td>${escapeHtml(expense.notes || "")}</td>
           <td><button class="mini-button danger" type="button" data-delete-expense="${expense.id}">Delete</button></td>
         </tr>
       `).join("")
-    : emptyTableRow("No expenses yet.", 6);
+    : emptyTableRow("No general expenses yet.", 7);
 
-  elements.expenseTable.querySelectorAll("[data-delete-expense]").forEach((button) => {
+  elements.vendorExpenseTable.innerHTML = vendorExpenses.length
+    ? vendorExpenses.map((expense) => `
+        <tr>
+          <td>${formatDate(expense.date)}</td>
+          <td>${escapeHtml(vendorName(expense.vendorId))}</td>
+          <td>${escapeHtml(expenseDescription(expense))}</td>
+          <td>${formatMoney(expense.amount)}</td>
+          <td>${escapeHtml(expense.method || "")}</td>
+          <td>${escapeHtml(expense.paidFromAccountName)}</td>
+          <td>${escapeHtml(expense.notes || "")}</td>
+          <td><button class="mini-button danger" type="button" data-delete-expense="${expense.id}">Delete</button></td>
+        </tr>
+      `).join("")
+    : emptyTableRow("No vendor expenses yet.", 8);
+
+  document.querySelectorAll("[data-delete-expense]").forEach((button) => {
     button.addEventListener("click", () => deleteExpense(button.dataset.deleteExpense));
+  });
+}
+
+function renderPartners() {
+  if (!elements.partnerCards) return;
+  const allPartners = state.partners || [];
+  const term = String(getValue("partnerSearch") || (activeView === "partners" ? getSearchTerm() : "")).toLowerCase();
+  const partners = [...allPartners]
+    .filter((partner) => {
+      const links = partnerProductLinks(partner.id);
+      return matchesSearch([partner.name, ...links.map((link) => partnerMedicineLabel(link.medicineId))], term);
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  if (selectedPartnerId && !allPartners.some((partner) => partner.id === selectedPartnerId)) {
+    selectedPartnerId = "";
+    editingPartnerLinkId = null;
+    partnerDetailsOpen = false;
+  }
+  document.getElementById("partnerFormPanel")?.classList.toggle("hidden", !partnerFormOpen);
+  elements.partnersListView?.classList.toggle("hidden", partnerDetailsOpen);
+  elements.partnerDetailsView?.classList.toggle("hidden", !partnerDetailsOpen);
+
+  elements.partnerCards.innerHTML = partners.length
+    ? partners.map((partner) => {
+        const links = partnerProductLinks(partner.id);
+        const summary = partnerShareSummary(partner.id);
+        const productCount = links.length;
+        return `
+          <article class="partner-list-row">
+            <div class="partner-list-name">
+              <strong>${escapeHtml(partner.name)}</strong>
+            </div>
+            <div class="partner-list-metric">
+              <span>Linked Products</span>
+              <strong>${productCount}</strong>
+            </div>
+            <div class="partner-list-metric">
+              <span>Partner Share</span>
+              <strong>${formatMoney(summary.share)}</strong>
+            </div>
+            <div class="partner-list-actions">
+              <button class="mini-button" type="button" data-open-partner="${escapeHtml(partner.id)}">View</button>
+              <button class="mini-button" type="button" data-edit-partner="${escapeHtml(partner.id)}">Edit</button>
+              <button class="mini-button danger" type="button" data-delete-partner="${escapeHtml(partner.id)}">Delete</button>
+            </div>
+          </article>
+        `;
+      }).join("")
+    : `<div class="empty-state">No partners match this search.</div>`;
+
+  elements.partnerCards.querySelectorAll("[data-open-partner]").forEach((button) => {
+    button.addEventListener("click", () => selectPartner(button.dataset.openPartner));
+  });
+  elements.partnerCards.querySelectorAll("[data-edit-partner]").forEach((button) => {
+    button.addEventListener("click", () => editPartner(button.dataset.editPartner));
+  });
+  elements.partnerCards.querySelectorAll("[data-delete-partner]").forEach((button) => {
+    button.addEventListener("click", () => deletePartner(button.dataset.deletePartner));
+  });
+
+  if (partnerDetailsOpen) renderPartnerDetail();
+}
+
+function renderPartnerDetail() {
+  if (!elements.partnerDetail) return;
+  const partner = findPartner(selectedPartnerId);
+  if (!partner) {
+    elements.partnerDetail.innerHTML = `<div class="empty-state">Select a partner to assign products and review profit sharing.</div>`;
+    return;
+  }
+
+  const detailsTitle = document.getElementById("partnerDetailsTitle");
+  const detailsSubtitle = document.getElementById("partnerDetailsSubtitle");
+  if (detailsTitle) detailsTitle.textContent = "Partner Details";
+  if (detailsSubtitle) detailsSubtitle.textContent = partner.name;
+
+  const links = partnerProductLinks(partner.id);
+  const editingLink = links.find((link) => link.id === editingPartnerLinkId) || null;
+  if (!editingLink) editingPartnerLinkId = null;
+  const summary = partnerShareSummary(partner.id);
+  const linkRows = links.length
+    ? links.map((link) => {
+        const medicine = findMedicine(link.medicineId);
+        const performance = partnerProductPerformance(link);
+        return `
+          <tr>
+            <td><strong>${escapeHtml(medicine?.name || "Unknown medicine")}</strong></td>
+            <td>${escapeHtml(medicine?.batch || "N/A")}</td>
+            <td>${formatPartnerPercentage(link.percentage)}</td>
+            <td>${performance.units}</td>
+            <td>${formatMoney(performance.revenue)}</td>
+            <td>${formatMoney(performance.cogs)}</td>
+            <td>${formatMoney(performance.grossProfit)}</td>
+            <td><strong>${formatMoney(performance.share)}</strong></td>
+            <td>
+              <div class="table-actions">
+                <button class="mini-button" type="button" data-edit-partner-link="${escapeHtml(link.id)}">Edit</button>
+                <button class="mini-button danger" type="button" data-delete-partner-link="${escapeHtml(link.id)}">Remove</button>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join("")
+    : emptyTableRow("No products linked to this partner yet.", 9);
+  const medicineOptions = partnerLinkMedicineOptions(links, editingLink);
+  const hasMedicineOption = (state.medicines || []).some((medicine) => !links.some((link) => link.id !== editingLink?.id && link.medicineId === medicine.id));
+
+  elements.partnerDetail.innerHTML = `
+    <div class="partner-summary report-cards">
+      ${reportCard([t("Linked Products"), String(links.length)])}
+      ${reportCard([t("Linked product sales"), formatMoney(summary.revenue)])}
+      ${reportCard([t("Gross Profit"), formatMoney(summary.grossProfit)])}
+      ${reportCard([t("Partner Share"), formatMoney(summary.share)])}
+    </div>
+    <section class="partner-link-editor">
+      <div class="partner-link-toolbar">
+        <div>
+          <h4>Linked Products</h4>
+          <span class="subtle">Products and profit-sharing performance for this partner.</span>
+        </div>
+        <button class="button primary" id="openPartnerLinkForm" type="button" ${!hasMedicineOption && !editingLink ? "disabled" : ""}>+ Link Product</button>
+      </div>
+      <form id="partnerProductLinkForm" class="form-grid partner-link-form${partnerLinkFormOpen ? "" : " hidden"}">
+        <input id="partnerProductLinkId" type="hidden" value="${escapeHtml(editingLink?.id || "")}">
+        <label>
+          Medicine batch
+          <select id="partnerProductMedicine" required ${hasMedicineOption ? "" : "disabled"}>
+            <option value="">Choose a medicine batch</option>
+            ${medicineOptions}
+          </select>
+        </label>
+        <label>
+          Percentage of gross profit
+          <input id="partnerProductPercentage" type="number" min="0.01" max="100" step="0.01" required value="${editingLink ? escapeHtml(String(editingLink.percentage)) : ""}" placeholder="e.g. 25">
+        </label>
+        <p class="form-help full-span">Partner share = positive gross profit × percentage. A loss-making product sale creates no share due.</p>
+        <div class="button-row full-span">
+          <button class="button primary" type="submit" ${hasMedicineOption ? "" : "disabled"}>${t(editingLink ? "Update link" : "Add product link")}</button>
+          <button class="button ghost" id="cancelPartnerLinkForm" type="button">Cancel</button>
+        </div>
+      </form>
+    </section>
+    <div class="table-wrap partner-links-table">
+      <table>
+        <thead>
+          <tr>
+            <th>Product</th>
+            <th>Batch</th>
+            <th>Agreement %</th>
+            <th>Units Sold</th>
+            <th>Sales</th>
+            <th>COGS</th>
+            <th>${t("Gross Profit")}</th>
+            <th>${t("Partner Share")}</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>${linkRows}</tbody>
+      </table>
+    </div>
+  `;
+
+  elements.partnerDetail.querySelector("#openPartnerLinkForm")?.addEventListener("click", () => {
+    partnerLinkFormOpen = true;
+    renderPartnerDetail();
+  });
+  elements.partnerDetail.querySelector("#partnerProductLinkForm")?.addEventListener("submit", savePartnerProductLink);
+  elements.partnerDetail.querySelector("#cancelPartnerLinkForm")?.addEventListener("click", () => {
+    editingPartnerLinkId = null;
+    partnerLinkFormOpen = false;
+    renderPartnerDetail();
+  });
+  elements.partnerDetail.querySelectorAll("[data-edit-partner-link]").forEach((button) => {
+    button.addEventListener("click", () => {
+      editingPartnerLinkId = button.dataset.editPartnerLink;
+      partnerLinkFormOpen = true;
+      renderPartnerDetail();
+    });
+  });
+  elements.partnerDetail.querySelectorAll("[data-delete-partner-link]").forEach((button) => {
+    button.addEventListener("click", () => deletePartnerProductLink(button.dataset.deletePartnerLink));
   });
 }
 
@@ -1914,6 +2582,8 @@ async function saveSale(event) {
   const payload = {
     customerId: getValue("saleCustomer"),
     date: getValue("saleDate"),
+    dueDate: getValue("saleDueDate"),
+    paymentMethod: getValue("salePaymentMethod"),
     items,
     bonusItems,
     deliveryStatus: getValue("saleDeliveryStatus"),
@@ -1922,7 +2592,7 @@ async function saveSale(event) {
   };
   if (!editingSaleId) {
     payload.initialPaymentAmount = getNumber("saleInitialPayment");
-    payload.paymentMethod = getValue("salePaymentMethod");
+    payload.initialPaymentMethod = getValue("saleInitialPaymentMethod");
     payload.accountId = getValue("salePaymentAccount");
   }
 
@@ -1933,7 +2603,8 @@ async function saveSale(event) {
     const response = await api(path, { method, body: payload });
     await reloadData();
     resetSaleForm();
-    toast(wasEditing ? `${response.sale.invoiceNumber} updated.` : `${response.sale.invoiceNumber} created.`);
+    if (response.creditLimitWarning) toast(creditLimitWarningText(response.creditLimitWarning));
+    else toast(wasEditing ? `${response.sale.invoiceNumber} updated.` : `${response.sale.invoiceNumber} created.`);
     openInvoice(response.sale.id);
   } catch (error) {
     toast(error.message);
@@ -1973,15 +2644,75 @@ async function saveSupplier(event) {
 
 async function saveCustomer(event) {
   event.preventDefault();
+  const id = getValue("customerId");
   const payload = {
     name: getValue("customerName"),
     phone: getValue("customerPhone"),
     email: getValue("customerEmail"),
     address: getValue("customerAddress"),
+    creditLimit: getNumber("customerCreditLimit"),
   };
-  await submitAction(() => api("/api/customers", { method: "POST", body: payload }), "Customer added.");
-  event.target.reset();
+  const path = id ? `/api/customers/${encodeURIComponent(id)}` : "/api/customers";
+  const method = id ? "PUT" : "POST";
+  await submitAction(() => api(path, { method, body: payload }), id ? "Customer updated." : "Customer added.");
+  resetCustomerForm();
   await reloadData();
+}
+
+async function savePartner(event) {
+  event.preventDefault();
+  const id = getValue("partnerId");
+  const path = id ? `/api/partners/${encodeURIComponent(id)}` : "/api/partners";
+  const method = id ? "PUT" : "POST";
+  try {
+    const response = await api(path, { method, body: { name: getValue("partnerName") } });
+    selectedPartnerId = response.partner.id;
+    editingPartnerLinkId = null;
+    resetPartnerForm();
+    const search = document.getElementById("partnerSearch");
+    if (search) search.value = "";
+    await reloadData();
+    toast(id ? "Partner updated." : "Partner added. Link a medicine batch to set its profit share.");
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function savePartnerProductLink(event) {
+  event.preventDefault();
+  const partner = findPartner(selectedPartnerId);
+  if (!partner) return toast("Select a partner first.");
+  const linkId = getValue("partnerProductLinkId");
+  const path = linkId
+    ? `/api/partners/${encodeURIComponent(partner.id)}/product-links/${encodeURIComponent(linkId)}`
+    : `/api/partners/${encodeURIComponent(partner.id)}/product-links`;
+  const method = linkId ? "PUT" : "POST";
+  const payload = {
+    medicineId: getValue("partnerProductMedicine"),
+    percentage: getNumber("partnerProductPercentage"),
+  };
+  try {
+    await api(path, { method, body: payload });
+    editingPartnerLinkId = null;
+    partnerLinkFormOpen = false;
+    await reloadData();
+    toast(linkId ? "Product link updated." : "Product linked to partner.");
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function saveQuickVendor(event) {
+  event.preventDefault();
+  try {
+    const response = await api("/api/vendors", { method: "POST", body: vendorPayload("quickVendor") });
+    closeQuickVendorDialog();
+    await reloadData();
+    selectVendorInPicker(response.vendor.id, quickVendorTarget);
+    toast("Vendor added and selected.");
+  } catch (error) {
+    toast(error.message);
+  }
 }
 
 async function saveUser(event) {
@@ -2071,6 +2802,44 @@ function deleteCustomer(id) {
     `Delete customer ${customer.name}?`,
     "Customer deleted."
   );
+}
+
+async function deletePartner(id) {
+  const partner = findPartner(id);
+  if (!partner || !confirm(`Delete partner ${partner.name}? All linked product agreements will be removed.`)) return;
+  try {
+    await api(`/api/partners/${encodeURIComponent(id)}`, { method: "DELETE" });
+    if (selectedPartnerId === id) {
+      selectedPartnerId = "";
+      editingPartnerLinkId = null;
+      partnerDetailsOpen = false;
+      partnerLinkFormOpen = false;
+    }
+    if (getValue("partnerId") === id) resetPartnerForm();
+    await reloadData();
+    toast("Partner and linked product agreements deleted.");
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function deletePartnerProductLink(linkId) {
+  const partner = findPartner(selectedPartnerId);
+  const link = partnerProductLinks(selectedPartnerId).find((item) => item.id === linkId);
+  if (!partner || !link) return;
+  const medicine = findMedicine(link.medicineId);
+  if (!confirm(`Remove ${medicine?.name || "this medicine"} from ${partner.name}'s profit-sharing agreement?`)) return;
+  try {
+    await api(`/api/partners/${encodeURIComponent(partner.id)}/product-links/${encodeURIComponent(link.id)}`, { method: "DELETE" });
+    if (editingPartnerLinkId === link.id) {
+      editingPartnerLinkId = null;
+      partnerLinkFormOpen = false;
+    }
+    await reloadData();
+    toast("Product link removed.");
+  } catch (error) {
+    toast(error.message);
+  }
 }
 
 function deletePurchase(id) {
@@ -2183,7 +2952,7 @@ async function saveCustomerPayment(event) {
     elements.paymentDialog.close();
     await reloadData();
     openInvoice(selectedInvoiceId);
-    openManualReceiptDialog();
+    openDocument("Customer Payment Receipt", customerPaymentReceiptMarkup(response.payment));
     toast(`${response.payment.receiptNumber} created.`);
   } catch (error) {
     toast(error.message);
@@ -2238,16 +3007,50 @@ async function saveExpense(event) {
   event.preventDefault();
   const payload = {
     date: getValue("expenseDate"),
-    category: getValue("expenseCategory"),
+    description: getValue("expenseDescription"),
     amount: getNumber("expenseAmount"),
     method: getValue("expenseMethod"),
     accountId: getValue("expenseAccount"),
     notes: getValue("expenseNotes"),
   };
-  await submitAction(() => api("/api/expenses", { method: "POST", body: payload }), "Expense saved.");
-  event.target.reset();
-  await reloadData();
-  setDefaultFormValues();
+  try {
+    await api("/api/expenses", { method: "POST", body: payload });
+    toast("General expense saved.");
+    event.target.reset();
+    await reloadData();
+    setDefaultFormValues();
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function saveVendorExpense(event) {
+  event.preventDefault();
+  const vendorId = syncVendorPickerSelection("vendorExpense");
+  if (!vendorId) {
+    toast("Choose a saved vendor or add a new vendor.");
+    document.getElementById("vendorExpenseVendorSearch").focus();
+    return;
+  }
+  const payload = {
+    date: getValue("vendorExpenseDate"),
+    vendorId,
+    description: getValue("vendorExpenseDescription"),
+    amount: getNumber("vendorExpenseAmount"),
+    method: getValue("vendorExpenseMethod"),
+    accountId: getValue("vendorExpenseAccount"),
+    notes: getValue("vendorExpenseNotes"),
+  };
+  try {
+    await api("/api/expenses", { method: "POST", body: payload });
+    toast("Vendor expense saved.");
+    event.target.reset();
+    document.getElementById("vendorExpenseVendorId").value = "";
+    await reloadData();
+    setDefaultFormValues();
+  } catch (error) {
+    toast(error.message);
+  }
 }
 
 async function saveSalary(event) {
@@ -2350,6 +3153,99 @@ function resetMedicineForm() {
   document.getElementById("cancelMedicineEdit").classList.add("hidden");
 }
 
+function editCustomer(id) {
+  const customer = state.customers.find((item) => item.id === id);
+  if (!customer) return;
+  setView("customers");
+  document.getElementById("customerId").value = customer.id;
+  document.getElementById("customerFormTitle").textContent = `Edit ${customer.name}`;
+  document.getElementById("customerSubmitButton").textContent = "Update customer";
+  document.getElementById("cancelCustomerEdit").classList.remove("hidden");
+  document.getElementById("customerName").value = customer.name || "";
+  document.getElementById("customerPhone").value = customer.phone || "";
+  document.getElementById("customerEmail").value = customer.email || "";
+  document.getElementById("customerAddress").value = customer.address || "";
+  document.getElementById("customerCreditLimit").value = String(customer.creditLimit || 0);
+  document.getElementById("customerForm").scrollIntoView({ block: "start" });
+}
+
+function resetCustomerForm() {
+  document.getElementById("customerForm").reset();
+  document.getElementById("customerId").value = "";
+  document.getElementById("customerFormTitle").textContent = "Add Customer";
+  document.getElementById("customerSubmitButton").textContent = "Save customer";
+  document.getElementById("cancelCustomerEdit").classList.add("hidden");
+  document.getElementById("customerCreditLimit").value = "0";
+}
+
+function editPartner(id) {
+  const partner = findPartner(id);
+  if (!partner) return;
+  setView("partners");
+  selectedPartnerId = partner.id;
+  partnerDetailsOpen = false;
+  partnerFormOpen = true;
+  partnerLinkFormOpen = false;
+  editingPartnerLinkId = null;
+  document.getElementById("partnerId").value = partner.id;
+  document.getElementById("partnerFormTitle").textContent = `Edit ${partner.name}`;
+  document.getElementById("partnerSubmitButton").textContent = "Update partner";
+  document.getElementById("cancelPartnerEdit").classList.remove("hidden");
+  document.getElementById("partnerName").value = partner.name || "";
+  document.getElementById("partnerForm").scrollIntoView({ block: "start" });
+  renderPartners();
+}
+
+function resetPartnerForm() {
+  const form = document.getElementById("partnerForm");
+  if (!form) return;
+  form.reset();
+  partnerFormOpen = false;
+  document.getElementById("partnerId").value = "";
+  document.getElementById("partnerFormTitle").textContent = "Add Partner";
+  document.getElementById("partnerSubmitButton").textContent = "Save partner";
+}
+
+function openPartnerForm() {
+  partnerDetailsOpen = false;
+  partnerLinkFormOpen = false;
+  editingPartnerLinkId = null;
+  resetPartnerForm();
+  partnerFormOpen = true;
+  document.getElementById("partnerName")?.focus();
+  renderPartners();
+}
+
+function closePartnerDetails() {
+  partnerDetailsOpen = false;
+  partnerLinkFormOpen = false;
+  editingPartnerLinkId = null;
+  renderPartners();
+}
+
+function vendorPayload(prefix) {
+  return {
+    name: getValue(`${prefix}Name`),
+    phone: getValue(`${prefix}Phone`),
+    type: getValue(`${prefix}Type`),
+    notes: getValue(`${prefix}Notes`),
+  };
+}
+
+function openQuickVendorDialog(target = "vendorExpense") {
+  quickVendorTarget = target;
+  document.getElementById("quickVendorForm").reset();
+  const currentText = getValue(`${quickVendorTarget}VendorSearch`);
+  if (currentText && !syncVendorPickerSelection(quickVendorTarget)) document.getElementById("quickVendorName").value = currentText;
+  elements.quickVendorDialog.showModal();
+  document.getElementById("quickVendorName").focus();
+}
+
+function closeQuickVendorDialog() {
+  document.getElementById("quickVendorForm").reset();
+  if (elements.quickVendorDialog.open) elements.quickVendorDialog.close();
+}
+
 function editSale(id) {
   const sale = state.sales.find((item) => item.id === id);
   if (!sale) return;
@@ -2362,6 +3258,8 @@ function editSale(id) {
   document.querySelectorAll(".sale-payment-field").forEach((field) => field.classList.add("hidden"));
   document.getElementById("saleCustomer").value = sale.customerId;
   document.getElementById("saleDate").value = sale.date || new Date().toISOString().slice(0, 10);
+  document.getElementById("saleDueDate").value = saleDueDate(sale);
+  document.getElementById("salePaymentMethod").value = sale.paymentMethod || "Credit / On Account";
   document.getElementById("saleDeliveryStatus").value = sale.deliveryStatus || "Ready";
   document.getElementById("saleInitialPayment").value = "0";
   document.getElementById("saleExpiredOverride").checked = false;
@@ -2382,6 +3280,9 @@ function resetSaleForm() {
   document.getElementById("cancelSaleEdit").classList.add("hidden");
   document.querySelectorAll(".sale-payment-field").forEach((field) => field.classList.remove("hidden"));
   document.getElementById("saleDate").value = new Date().toISOString().slice(0, 10);
+  document.getElementById("saleDueDate").value = new Date().toISOString().slice(0, 10);
+  document.getElementById("salePaymentMethod").value = "Cash";
+  document.getElementById("saleInitialPaymentMethod").value = "Cash";
   saleItemRows = [createSaleItemRow()];
   bonusItemRows = [];
   renderSaleItems();
@@ -2390,7 +3291,7 @@ function resetSaleForm() {
 
 function setDefaultFormValues() {
   const today = new Date().toISOString().slice(0, 10);
-  ["saleDate", "purchaseDate", "paymentDate", "supplierPaymentDate", "deliveryDate", "expenseDate", "transferDate", "withdrawalDate"].forEach((id) => {
+  ["saleDate", "saleDueDate", "purchaseDate", "paymentDate", "debtPaymentDate", "supplierPaymentDate", "deliveryDate", "expenseDate", "vendorExpenseDate", "transferDate", "withdrawalDate"].forEach((id) => {
     const input = document.getElementById(id);
     if (input && !input.value) input.value = today;
   });
@@ -2442,7 +3343,7 @@ function bindInvoicePreviewActions() {
   elements.invoicePreview.querySelectorAll("[data-print-payment]").forEach((button) => {
     button.addEventListener("click", () => {
       const payment = state.customerPayments.find((item) => item.id === button.dataset.printPayment);
-      if (payment) openManualReceiptDialog();
+      if (payment) openDocument("Customer Payment Receipt", customerPaymentReceiptMarkup(payment));
     });
   });
   elements.invoicePreview.querySelectorAll("[data-delete-payment]").forEach((button) => {
@@ -2495,7 +3396,7 @@ function invoiceMarkup(id, type = "customer", options = {}) {
     if (isInternal) {
       return `
         <tr>
-          <td>${escapeHtml(item.name)}<br><span class="subtle">${escapeHtml(item.sku || "")} | MFG ${formatDate(item.productionDate)} | EXP ${formatDate(item.expiry)}</span></td>
+          <td><span class="invoice-product-name">${escapeHtml(item.name)}</span><br><span class="subtle">${escapeHtml(item.sku || "")} | MFG ${formatDate(item.productionDate)} | EXP ${formatDate(item.expiry)}</span></td>
           <td>${escapeHtml(item.batch || "")}</td>
           <td>${item.quantity}</td>
           <td>${formatMoney(item.unitPrice)}</td>
@@ -2507,7 +3408,7 @@ function invoiceMarkup(id, type = "customer", options = {}) {
     }
     return `
       <tr>
-        <td>${escapeHtml(item.name)}<br><span class="subtle">${escapeHtml(item.sku || "")}</span></td>
+        <td><span class="invoice-product-name">${escapeHtml(item.name)}</span><br><span class="subtle">${escapeHtml(item.sku || "")}</span></td>
         <td>${escapeHtml(item.batch || "")}</td>
         <td>${formatDate(item.productionDate)}</td>
         <td>${formatDate(item.expiry)}</td>
@@ -2519,7 +3420,7 @@ function invoiceMarkup(id, type = "customer", options = {}) {
   }).join("");
   const bonusRows = bonusItems.map((item) => `
     <tr>
-      <td>${escapeHtml(item.name)}<br><span class="subtle">${escapeHtml(item.sku || "")}</span></td>
+      <td><span class="invoice-product-name">${escapeHtml(item.name)}</span><br><span class="subtle">${escapeHtml(item.sku || "")}</span></td>
       <td>${escapeHtml(item.batch || "")}</td>
       <td>${formatDate(item.productionDate)}</td>
       <td>${formatDate(item.expiry)}</td>
@@ -2543,7 +3444,7 @@ function invoiceMarkup(id, type = "customer", options = {}) {
             <th>Total</th>
           </tr>
         </thead>
-        <tbody>${bonusRows}</tbody>
+        <tbody class="invoice-product-rows">${bonusRows}</tbody>
       </table>
     </div>
   ` : "";
@@ -2577,6 +3478,7 @@ function invoiceMarkup(id, type = "customer", options = {}) {
       <div><span>Internal reference</span><strong>${escapeHtml(sale.id)}</strong></div>
       <div><span>Created by</span><strong>${escapeHtml(createdBy?.name || sale.createdBy || "N/A")}</strong></div>
       <div><span>Delivery status</span><strong>${escapeHtml(sale.deliveryStatus || "N/A")}</strong></div>
+      <div><span>Payment method</span><strong>${escapeHtml(sale.paymentMethod || "N/A")}</strong></div>
       <div><span>Total item cost</span><strong>${formatMoney(invoiceCost)}</strong></div>
       <div><span>Gross profit</span><strong>${formatMoney(invoiceProfit)}</strong></div>
       <div><span>Remaining balance</span><strong>${formatMoney(sale.remainingBalance || 0)}</strong></div>
@@ -2609,6 +3511,8 @@ function invoiceMarkup(id, type = "customer", options = {}) {
           <strong>${documentTitle}</strong>
           <p>${escapeHtml(sale.invoiceNumber)}</p>
           <p>Date: ${formatDate(sale.date)}</p>
+          <p>Due: ${formatDate(saleDueDate(sale))}</p>
+          <p>Method: ${escapeHtml(sale.paymentMethod || "N/A")}</p>
           <p>Status: ${escapeHtml(sale.paymentStatus)}</p>
         </div>
       </div>
@@ -2643,7 +3547,7 @@ function invoiceMarkup(id, type = "customer", options = {}) {
               </tr>
             `}
           </thead>
-          <tbody>${rows}</tbody>
+          <tbody class="invoice-product-rows">${rows}</tbody>
         </table>
       </div>
       ${bonusSection}
@@ -2690,7 +3594,7 @@ async function markInvoicePaid() {
     });
     await reloadData();
     openInvoice(sale.id);
-    openManualReceiptDialog();
+    openDocument("Customer Payment Receipt", customerPaymentReceiptMarkup(response.payment));
     toast("Invoice marked as paid.");
   } catch (error) {
     toast(error.message);
@@ -2721,6 +3625,101 @@ function openPaymentDialog() {
   document.getElementById("paymentAmount").value = sale.remainingBalance || 0;
   document.getElementById("paymentDate").value = new Date().toISOString().slice(0, 10);
   elements.paymentDialog.showModal();
+}
+
+function handleDebtControlChange(event) {
+  if (event.target.id === "debtPaymentCustomer") {
+    selectedDebtCustomerId = event.target.value;
+    selectedDebtInvoiceId = null;
+  }
+  if (event.target.id === "debtPaymentInvoice") {
+    selectedDebtInvoiceId = event.target.value;
+    syncDebtPaymentAmount();
+    renderCustomerDebtDetail();
+    return;
+  }
+  renderCustomerDebts();
+}
+
+function selectDebtCustomer(customerId, options = {}) {
+  selectedDebtCustomerId = customerId;
+  selectedDebtInvoiceId = null;
+  if (options.openView && activeView !== "customerDebts") {
+    setView("customerDebts");
+  } else {
+    renderCustomerDebts();
+  }
+  if (options.focusPayment) {
+    document.getElementById("customerDebtPaymentPanel")?.scrollIntoView({ block: "start" });
+  }
+}
+
+function selectDebtInvoice(saleId, options = {}) {
+  const sale = state.sales.find((item) => item.id === saleId);
+  if (!sale) return;
+  selectedDebtCustomerId = sale.customerId;
+  selectedDebtInvoiceId = sale.id;
+  renderCustomerDebts();
+  syncDebtPaymentAmount();
+  if (options.focusPayment) {
+    document.getElementById("customerDebtPaymentPanel")?.scrollIntoView({ block: "start" });
+  }
+}
+
+function hydrateDebtPaymentInvoices() {
+  const customerSelect = document.getElementById("debtPaymentCustomer");
+  const invoiceSelect = document.getElementById("debtPaymentInvoice");
+  if (!customerSelect || !invoiceSelect) return;
+
+  if (selectedDebtCustomerId && [...customerSelect.options].some((option) => option.value === selectedDebtCustomerId)) {
+    customerSelect.value = selectedDebtCustomerId;
+  }
+
+  const customerId = customerSelect.value || selectedDebtCustomerId || "";
+  const openInvoices = customerOpenInvoices(customerId);
+  invoiceSelect.innerHTML = openInvoices.length
+    ? openInvoices.map((sale) => optionMarkup(sale.id, `${sale.invoiceNumber} | ${formatMoney(sale.remainingBalance || 0)} | due ${formatDate(saleDueDate(sale))}`)).join("")
+    : `<option value="">No open invoices</option>`;
+
+  const nextInvoiceId = openInvoices.some((sale) => sale.id === selectedDebtInvoiceId)
+    ? selectedDebtInvoiceId
+    : openInvoices[0]?.id || "";
+  const changedInvoice = invoiceSelect.value !== nextInvoiceId;
+  invoiceSelect.value = nextInvoiceId;
+  selectedDebtInvoiceId = nextInvoiceId || null;
+  const amount = document.getElementById("debtPaymentAmount");
+  if (changedInvoice || !amount?.value) syncDebtPaymentAmount();
+}
+
+function syncDebtPaymentAmount() {
+  const sale = state.sales.find((item) => item.id === selectedDebtInvoiceId);
+  const amount = document.getElementById("debtPaymentAmount");
+  if (amount) amount.value = sale ? String(roundMoney(sale.remainingBalance || 0)) : "";
+}
+
+async function saveDebtPayment(event) {
+  event.preventDefault();
+  const saleId = getValue("debtPaymentInvoice");
+  if (!saleId) return toast("Select an open invoice first.");
+  const payload = {
+    amount: getNumber("debtPaymentAmount"),
+    date: getValue("debtPaymentDate"),
+    method: getValue("debtPaymentMethod"),
+    accountId: getValue("debtPaymentAccount"),
+    notes: getValue("debtPaymentNotes"),
+  };
+  try {
+    const response = await api(`/api/sales/${encodeURIComponent(saleId)}/payments`, { method: "POST", body: payload });
+    selectedDebtCustomerId = response.payment.customerId;
+    selectedDebtInvoiceId = saleId;
+    event.target.reset();
+    await reloadData();
+    document.getElementById("debtPaymentDate").value = currentDateOnly();
+    openDocument("Customer Payment Receipt", customerPaymentReceiptMarkup(response.payment));
+    toast(`${response.payment.receiptNumber} created.`);
+  } catch (error) {
+    toast(error.message);
+  }
 }
 
 function openSupplierPaymentDialog(purchaseId) {
@@ -2918,6 +3917,145 @@ function printManualReceipt() {
 function syncManualReceiptPrintArea() {
   const receipt = elements.receiptEditor.querySelector(".payment-receipt-paper");
   if (receipt) elements.printArea.innerHTML = receipt.outerHTML;
+}
+
+function customerPaymentReceiptMarkup(payment) {
+  const sale = state.sales.find((item) => item.id === payment.saleId);
+  const customer = state.customers.find((item) => item.id === payment.customerId);
+  const previousBalance = roundMoney(Number(payment.remainingBalance || 0) + Number(payment.amount || 0));
+  const totalPaidSoFar = payment.totalPaidSoFar ?? (sale ? sale.totalPaid : payment.amount);
+  const remaining = payment.remainingBalance ?? (sale ? sale.remainingBalance : 0);
+  return `
+    <section class="invoice-paper">
+      <div class="invoice-head">
+        ${documentBrandMarkup()}
+        <div class="document-title-block">
+          <strong>Customer Payment Receipt</strong>
+          <strong>${escapeHtml(payment.receiptNumber)}</strong>
+          <p>Date: ${formatDate(payment.date)}</p>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <tbody>
+            <tr><th>Customer</th><td>${escapeHtml(customer?.name || "")}</td></tr>
+            <tr><th>Phone</th><td>${escapeHtml(customer?.phone || "")}</td></tr>
+            <tr><th>Invoice</th><td>${escapeHtml(sale?.invoiceNumber || payment.invoiceNumber || "")}</td></tr>
+            <tr><th>Invoice total</th><td>${formatMoney(sale?.total || payment.invoiceTotal || 0)}</td></tr>
+            <tr><th>Previous balance</th><td>${formatMoney(previousBalance)}</td></tr>
+            <tr><th>Amount received</th><td>${formatMoney(payment.amount)}</td></tr>
+            <tr><th>Total paid so far</th><td>${formatMoney(totalPaidSoFar)}</td></tr>
+            <tr><th>Remaining balance</th><td>${formatMoney(remaining)}</td></tr>
+            <tr><th>Payment method</th><td>${escapeHtml(payment.method || "")}</td></tr>
+            <tr><th>Bank / cashbox</th><td>${escapeHtml(payment.bankAccountName || "")}</td></tr>
+            <tr><th>Received by</th><td>${escapeHtml(payment.receivedBy || "")}</td></tr>
+            <tr><th>Notes</th><td>${escapeHtml(payment.notes || "")}</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="signature-grid">
+        <div class="signature-box">Customer signature</div>
+        <div class="signature-box">Received by signature</div>
+        <div class="signature-box">Stamp</div>
+      </div>
+      ${documentFooterMarkup()}
+    </section>
+  `;
+}
+
+function customerStatementMarkup(customerId) {
+  const customer = state.customers.find((item) => item.id === customerId);
+  if (!customer) return `<div class="empty-state">Customer not found.</div>`;
+  const row = customerDebtRows().find((item) => item.customerId === customer.id) || emptyCustomerDebtRow(customer);
+  const invoices = state.sales
+    .filter((sale) => sale.customerId === customer.id)
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const payments = state.customerPayments
+    .filter((payment) => payment.customerId === customer.id)
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const invoiceRows = invoices.length
+    ? invoices.map((sale) => `
+        <tr>
+          <td>${escapeHtml(sale.invoiceNumber)}</td>
+          <td>${formatDate(sale.date)}</td>
+          <td>${formatDate(saleDueDate(sale))}</td>
+          <td>${formatMoney(sale.total)}</td>
+          <td>${formatMoney(sale.totalPaid || 0)}</td>
+          <td>${formatMoney(sale.remainingBalance || 0)}</td>
+          <td>${escapeHtml(sale.paymentStatus || "")}</td>
+        </tr>
+      `).join("")
+    : emptyTableRow("No invoices for this customer.", 7);
+  const paymentRows = payments.length
+    ? payments.map((payment) => `
+        <tr>
+          <td>${escapeHtml(payment.receiptNumber)}</td>
+          <td>${formatDate(payment.date)}</td>
+          <td>${escapeHtml(payment.invoiceNumber || "")}</td>
+          <td>${formatMoney(payment.amount)}</td>
+          <td>${escapeHtml(payment.method || "")}</td>
+          <td>${escapeHtml(payment.bankAccountName || "")}</td>
+        </tr>
+      `).join("")
+    : emptyTableRow("No payments for this customer.", 6);
+
+  return `
+    <section class="invoice-paper customer-statement-paper">
+      <div class="invoice-head">
+        ${documentBrandMarkup()}
+        <div class="document-title-block">
+          <strong>Customer Statement</strong>
+          <p>${escapeHtml(customer.name)}</p>
+          <p>Printed: ${formatDate(currentDateOnly())}</p>
+        </div>
+      </div>
+      <div>
+        <strong>Customer</strong>
+        <p>${escapeHtml(customer.name)}</p>
+        <p>${escapeHtml(customer.phone || "")} | ${escapeHtml(customer.email || "No email")}</p>
+        <p>${escapeHtml(customer.address || "")}</p>
+      </div>
+      <div class="invoice-summary">
+        <div class="invoice-total">Total debt: ${formatMoney(row.totalDebt)}</div>
+        <div class="invoice-total">Total paid: ${formatMoney(row.totalPaid)}</div>
+        <div class="invoice-total">Outstanding: ${formatMoney(row.balance)}</div>
+        <div class="invoice-total">Credit limit: ${row.creditLimit > 0 ? formatMoney(row.creditLimit) : "No limit"}</div>
+      </div>
+      <h3>Invoices</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Invoice</th><th>Date</th><th>Due</th><th>Total</th><th>Paid</th><th>Remaining</th><th>Status</th></tr></thead>
+          <tbody>${invoiceRows}</tbody>
+        </table>
+      </div>
+      <h3>Payments</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Receipt</th><th>Date</th><th>Invoice</th><th>Amount</th><th>Method</th><th>Account</th></tr></thead>
+          <tbody>${paymentRows}</tbody>
+        </table>
+      </div>
+      <div class="signature-grid">
+        <div class="signature-box">Prepared by</div>
+        <div class="signature-box">Customer acknowledgment</div>
+        <div class="signature-box">Stamp</div>
+      </div>
+      ${documentFooterMarkup()}
+    </section>
+  `;
+}
+
+function openCustomerStatement(customerId = selectedDebtCustomerId) {
+  if (!customerId) return toast("Select a customer first.");
+  openDocument("Customer Statement", customerStatementMarkup(customerId));
+}
+
+function printSelectedCustomerStatement() {
+  openCustomerStatement(selectedDebtCustomerId);
+}
+
+function creditLimitWarningText(warning) {
+  return `${warning.customerName} exceeds credit limit by ${formatMoney(warning.exceededBy)}. Projected balance ${formatMoney(warning.projectedOutstanding)}.`;
 }
 
 function supplierPaymentVoucherMarkup(payment) {
@@ -3176,7 +4314,7 @@ function exportReportCsv() {
   state.purchases.filter((purchase) => inDateRange(purchase.date, from, to) && (!supplierId || purchase.supplierId === supplierId))
     .forEach((purchase) => rows.push(["Purchases", purchase.date, supplierName(purchase.supplierId), medicineName(purchase.medicineId), purchase.total]));
   state.expenses.filter((expense) => inDateRange(expense.date, from, to))
-    .forEach((expense) => rows.push(["Expenses", expense.date, expense.category, expense.expenseNumber, expense.amount]));
+    .forEach((expense) => rows.push(["Expenses", expense.date, expenseDescription(expense), expense.expenseNumber, expense.amount]));
   downloadText(`AlnawaaERP-report-${new Date().toISOString().slice(0, 10)}.csv`, rows.map((row) => row.map(csvCell).join(",")).join("\n"), "text/csv");
 }
 
@@ -3227,6 +4365,128 @@ function supplierName(id) {
 
 function customerName(id) {
   return state.customers.find((customer) => customer.id === id)?.name || "Unknown customer";
+}
+
+function findVendor(id) {
+  return (state.vendors || []).find((vendor) => vendor.id === id);
+}
+
+function vendorName(id) {
+  return findVendor(id)?.name || "Unknown vendor";
+}
+
+function activeVendors() {
+  return [...(state.vendors || [])]
+    .filter((vendor) => vendor.active !== false)
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function findPartner(id) {
+  return (state?.partners || []).find((partner) => partner.id === id);
+}
+
+function partnerProductLinks(partnerId) {
+  return (state?.partnerProductLinks || [])
+    .filter((link) => link.partnerId === partnerId)
+    .sort((a, b) => partnerMedicineLabel(a.medicineId).localeCompare(partnerMedicineLabel(b.medicineId)));
+}
+
+function selectPartner(id, options = {}) {
+  if (!findPartner(id)) return;
+  selectedPartnerId = id;
+  editingPartnerLinkId = null;
+  partnerFormOpen = false;
+  partnerLinkFormOpen = false;
+  partnerDetailsOpen = options.openView === false ? false : true;
+  if (options.openView) setView("partners");
+  else renderPartners();
+}
+
+function partnerMedicineLabel(medicineId) {
+  const medicine = findMedicine(medicineId);
+  if (medicine) return `${medicine.name} ${medicine.batch || ""} ${medicine.sku || ""}`.trim();
+  const saleItem = (state?.sales || [])
+    .flatMap((sale) => [...(sale.items || []), ...(sale.bonusItems || [])])
+    .find((item) => item.medicineId === medicineId);
+  return `${saleItem?.name || "Unknown medicine"} ${saleItem?.batch || ""}`.trim();
+}
+
+function partnerLinkMedicineOptions(links, editingLink) {
+  const linkedMedicineIds = new Set(
+    links.filter((link) => link.id !== editingLink?.id).map((link) => link.medicineId)
+  );
+  return [...(state?.medicines || [])]
+    .sort((a, b) => partnerMedicineLabel(a.id).localeCompare(partnerMedicineLabel(b.id)))
+    .map((medicine) => {
+      const selected = medicine.id === editingLink?.medicineId ? " selected" : "";
+      const alreadyLinked = linkedMedicineIds.has(medicine.id);
+      const label = `${medicine.name} | batch ${medicine.batch || "N/A"} | ${medicine.sku || "No SKU"}`;
+      return `<option value="${escapeHtml(medicine.id)}"${selected}${alreadyLinked ? " disabled" : ""}>${escapeHtml(label)}${alreadyLinked ? " — already linked" : ""}</option>`;
+    }).join("");
+}
+
+function partnerProductPerformance(link) {
+  let units = 0;
+  let revenue = 0;
+  let cogs = 0;
+  const saleIds = [];
+  const fallbackCost = Number(findMedicine(link.medicineId)?.cost || 0);
+
+  for (const sale of state?.sales || []) {
+    const saleItems = [...(sale.items || []), ...(sale.bonusItems || [])].filter((item) => item.medicineId === link.medicineId);
+    if (!saleItems.length) continue;
+    saleIds.push(sale.id);
+    for (const item of saleItems) {
+      const quantity = Number(item.quantity || 0);
+      const unitPrice = Number(item.unitPrice || 0);
+      const unitCost = Number(item.unitCost ?? fallbackCost);
+      units += quantity;
+      revenue += Number(item.lineTotal ?? quantity * unitPrice);
+      cogs += quantity * unitCost;
+    }
+  }
+
+  const grossProfit = roundMoney(revenue - cogs);
+  const percentage = Number(link.percentage || 0);
+  return {
+    units: roundMoney(units),
+    revenue: roundMoney(revenue),
+    cogs: roundMoney(cogs),
+    grossProfit,
+    share: roundMoney(Math.max(grossProfit, 0) * percentage / 100),
+    saleIds,
+  };
+}
+
+function partnerShareSummary(partnerId) {
+  const productPerformance = partnerProductLinks(partnerId).map((link) => partnerProductPerformance(link));
+  const total = productPerformance.reduce((summary, performance) => ({
+    units: summary.units + performance.units,
+    revenue: summary.revenue + performance.revenue,
+    cogs: summary.cogs + performance.cogs,
+    grossProfit: summary.grossProfit + performance.grossProfit,
+    share: summary.share + performance.share,
+    saleIds: [...summary.saleIds, ...performance.saleIds],
+  }), { units: 0, revenue: 0, cogs: 0, grossProfit: 0, share: 0, saleIds: [] });
+  const grossProfit = roundMoney(total.grossProfit);
+  const share = roundMoney(total.share);
+  return {
+    units: roundMoney(total.units),
+    revenue: roundMoney(total.revenue),
+    cogs: roundMoney(total.cogs),
+    grossProfit,
+    share,
+    companyAfterShare: roundMoney(grossProfit - share),
+    invoiceCount: new Set(total.saleIds).size,
+  };
+}
+
+function formatPartnerPercentage(value) {
+  return `${Number(value || 0).toLocaleString("en-US", { maximumFractionDigits: 2 })}%`;
+}
+
+function expenseDescription(expense) {
+  return expense.description || expense.category || "Expense";
 }
 
 function supplierMedicines(id) {
@@ -3334,6 +4594,126 @@ function customerBalances() {
   });
 }
 
+function customerDebtRows() {
+  const balances = customerBalances();
+  return state.customers.map((customer) => {
+    const balance = balances.find((item) => item.customerId === customer.id) || emptyCustomerDebtRow(customer);
+    const customerInvoices = state.sales.filter((sale) => sale.customerId === customer.id);
+    const openInvoices = customerOpenInvoices(customer.id);
+    const today = currentDateOnly();
+    const nearestDueDate = openInvoices
+      .map(saleDueDate)
+      .filter(Boolean)
+      .sort()[0] || "";
+    const overdueInvoices = openInvoices.filter((sale) => daysBetween(today, saleDueDate(sale)) > 0);
+    const dueSoonInvoices = openInvoices.filter((sale) => {
+      const daysUntilDue = daysBetween(saleDueDate(sale), today);
+      return daysUntilDue >= 0 && daysUntilDue <= 7;
+    });
+    const creditLimit = Number(customer.creditLimit || 0);
+    const balanceAmount = Number(balance.balance || 0);
+    return {
+      ...balance,
+      customerId: customer.id,
+      customerName: customer.name,
+      totalDebt: Number(balance.totalInvoices || 0),
+      phone: customer.phone || "",
+      email: customer.email || "",
+      address: customer.address || "",
+      invoiceNumbers: customerInvoices.map((sale) => sale.invoiceNumber).join(" "),
+      creditLimit,
+      openInvoices,
+      nearestDueDate,
+      overdueAmount: roundMoney(overdueInvoices.reduce((sum, sale) => sum + Number(sale.remainingBalance || 0), 0)),
+      dueSoonAmount: roundMoney(dueSoonInvoices.reduce((sum, sale) => sum + Number(sale.remainingBalance || 0), 0)),
+      exceededBy: creditLimit > 0 ? roundMoney(Math.max(balanceAmount - creditLimit, 0)) : 0,
+    };
+  });
+}
+
+function emptyCustomerDebtRow(customer) {
+  return {
+    customerId: customer.id,
+    customerName: customer.name,
+    totalDebt: 0,
+    totalInvoices: 0,
+    totalPaid: 0,
+    balance: 0,
+    unpaidCount: 0,
+    partialCount: 0,
+    payments: [],
+    unpaidInvoices: [],
+    invoiceNumbers: "",
+  };
+}
+
+function filteredCustomerDebtRows(rows) {
+  const debtTerm = getValue("debtSearch").toLowerCase();
+  const globalTerm = getSearchTerm();
+  const terms = [globalTerm, debtTerm].filter(Boolean);
+  const sortBy = getValue("debtSort") || "remaining-desc";
+  return rows
+    .filter((row) => {
+      if (debtFilter === "paid" && !(row.balance <= 0 && row.totalDebt > 0)) return false;
+      if (debtFilter === "due" && row.balance <= 0) return false;
+      if (debtFilter === "overdue" && row.overdueAmount <= 0) return false;
+      if (debtFilter === "dueSoon" && row.dueSoonAmount <= 0) return false;
+      const values = [
+        row.customerName,
+        row.phone,
+        row.email,
+        row.address,
+        row.invoiceNumbers,
+      ];
+      return terms.every((term) => matchesSearch(values, term));
+    })
+    .sort((a, b) => compareCustomerDebtRows(a, b, sortBy));
+}
+
+function compareCustomerDebtRows(a, b, sortBy) {
+  if (sortBy === "customer-asc") return a.customerName.localeCompare(b.customerName);
+  if (sortBy === "debt-desc") return b.totalDebt - a.totalDebt;
+  if (sortBy === "paid-desc") return b.totalPaid - a.totalPaid;
+  if (sortBy === "due-asc") return compareDateText(a.nearestDueDate, b.nearestDueDate) || b.balance - a.balance;
+  if (sortBy === "overdue-desc") return b.overdueAmount - a.overdueAmount || compareDateText(a.nearestDueDate, b.nearestDueDate);
+  return b.balance - a.balance || a.customerName.localeCompare(b.customerName);
+}
+
+function compareDateText(a, b) {
+  if (!a && !b) return 0;
+  if (!a) return 1;
+  if (!b) return -1;
+  return a.localeCompare(b);
+}
+
+function customerDebtStatus(row) {
+  if (row.balance <= 0) return { label: "Paid", tone: "success" };
+  if (row.overdueAmount > 0) return { label: "Overdue", tone: "danger" };
+  if (row.dueSoonAmount > 0) return { label: "Due soon", tone: "warning" };
+  return { label: "Due", tone: "" };
+}
+
+function customerCreditLimitLabel(row) {
+  if (!row.creditLimit) return "No limit configured";
+  if (row.exceededBy > 0) return `Over by ${formatMoney(row.exceededBy)}`;
+  return `${formatMoney(Math.max(row.creditLimit - row.balance, 0))} available`;
+}
+
+function customerOpenInvoices(customerId) {
+  return state.sales
+    .filter((sale) => sale.customerId === customerId && Number(sale.remainingBalance || 0) > 0)
+    .sort((a, b) => compareDateText(saleDueDate(a), saleDueDate(b)) || b.date.localeCompare(a.date));
+}
+
+function saleDueDate(sale) {
+  return sale?.dueDate || sale?.date || "";
+}
+
+function invoiceAgeLabel(invoiceDate) {
+  const days = Math.max(daysBetween(currentDateOnly(), invoiceDate), 0);
+  return `${days} ${days === 1 ? "day" : "days"} ago`;
+}
+
 function supplierBalances() {
   return state.suppliers.map((supplier) => {
     const purchases = state.purchases.filter((purchase) => purchase.supplierId === supplier.id);
@@ -3386,6 +4766,17 @@ function inDateRange(dateText, from, to) {
   if (from && dateText < from) return false;
   if (to && dateText > to) return false;
   return true;
+}
+
+function currentDateOnly() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function daysBetween(endDateText, startDateText) {
+  const end = new Date(`${endDateText}T00:00:00`);
+  const start = new Date(`${startDateText}T00:00:00`);
+  if (Number.isNaN(end.getTime()) || Number.isNaN(start.getTime())) return 0;
+  return Math.floor((end - start) / 86400000);
 }
 
 function sumByDate(items, field, from, to) {

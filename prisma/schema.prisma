@@ -49,7 +49,7 @@ enum SaleItemKind {
 
 model CompanySettings {
   id                   String   @id @default("default")
-  schemaVersion        Int      @default(2)
+  schemaVersion        Int      @default(6)
   companyName          String
   companySubtitle      String?
   companyDetails       String?
@@ -109,10 +109,26 @@ model Customer {
   phone            String
   email            String?
   address          String?
+  creditLimit      Decimal           @default(0) @db.Decimal(14, 3)
   createdAt        DateTime
   sales            Sale[]
   customerPayments CustomerPayment[]
   deliveryReceipts DeliveryReceipt[]
+}
+
+model Vendor {
+  id        String    @id
+  sortOrder Int       @default(0)
+  name      String
+  phone     String?
+  type      String?
+  notes     String?
+  active    Boolean   @default(true)
+  createdAt DateTime
+  expenses  Expense[]
+
+  @@index([active])
+  @@index([name])
 }
 
 model Medicine {
@@ -135,11 +151,37 @@ model Medicine {
   purchases      Purchase[]
   saleItems      SaleItem[]
   deliveryItems  DeliveryReceiptItem[]
+  partnerLinks   PartnerProductLink[]
 
   @@index([supplierId])
   @@index([sku])
   @@index([batch])
   @@index([expiry])
+}
+
+model Partner {
+  id           String               @id
+  sortOrder    Int                  @default(0)
+  name         String
+  createdAt    DateTime
+  productLinks PartnerProductLink[]
+
+  @@index([name])
+}
+
+model PartnerProductLink {
+  id         String   @id
+  sortOrder  Int      @default(0)
+  partnerId  String
+  partner    Partner  @relation(fields: [partnerId], references: [id], onDelete: Cascade)
+  medicineId String
+  medicine   Medicine @relation(fields: [medicineId], references: [id], onDelete: Restrict)
+  percentage Decimal  @db.Decimal(5, 2)
+  createdAt  DateTime
+
+  @@unique([partnerId, medicineId])
+  @@index([partnerId])
+  @@index([medicineId])
 }
 
 model User {
@@ -196,6 +238,8 @@ model Sale {
   date             DateTime          @db.Date
   customerId       String
   customer         Customer          @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  dueDate          DateTime?         @db.Date
+  paymentMethod    String?
   total            Decimal           @db.Decimal(14, 3)
   totalPaid        Decimal           @db.Decimal(14, 3)
   remainingBalance Decimal           @db.Decimal(14, 3)
@@ -347,6 +391,9 @@ model Expense {
   date                 DateTime            @db.Date
   categoryName         String
   category             ExpenseCategory     @relation(fields: [categoryName], references: [name], onDelete: Restrict)
+  description          String              @default("")
+  vendorId             String?
+  vendor               Vendor?             @relation(fields: [vendorId], references: [id], onDelete: Restrict)
   amount               Decimal             @db.Decimal(14, 3)
   method               String
   paidFromAccountId    String
@@ -364,6 +411,7 @@ model Expense {
   salaryPayment        SalaryPayment?
 
   @@index([categoryName])
+  @@index([vendorId])
   @@index([paidFromAccountId])
   @@index([date])
 }

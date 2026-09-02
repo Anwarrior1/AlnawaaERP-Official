@@ -46,10 +46,11 @@
           <button class="nav-item" type="button" data-view="inventory">Inventory</button>
           <button class="nav-item" type="button" data-view="sales">Sales</button>
           <button class="nav-item" type="button" data-view="invoices">Invoices</button>
+          <button class="nav-item" type="button" data-view="customerDebts">Customer Debts</button>
           <button class="nav-item" type="button" data-view="purchases">Purchases</button>
           <button class="nav-item" type="button" data-view="suppliers">Suppliers</button>
           <button class="nav-item" type="button" data-view="customers">Customers</button>
-          <button class="nav-item" type="button" data-view="users">Users</button>
+          <button class="nav-item" type="button" data-view="partners">Partners</button>
           <button class="nav-item" type="button" data-view="reports">Reports</button>
           <button class="nav-item" type="button" data-view="accounting">Accounting</button>
           <button class="nav-item" type="button" data-view="expenses">Expenses</button>
@@ -59,7 +60,8 @@
 
         <nav class="sidebar-actions" aria-label="Secondary ERP actions">
           <button class="nav-item" type="button" data-view="settings">Settings</button>
-          <button class="sidebar-action-button" id="themeToggle" type="button" title="Toggle theme" aria-label="Toggle theme"></button>
+          <button class="nav-item" type="button" data-view="users">Users</button>
+          <button class="sidebar-action-button" id="themeToggle" type="button" data-label="Theme" title="Toggle theme" aria-label="Toggle theme"></button>
           <button class="nav-item sidebar-logout" id="sidebarLogoutButton" type="button" data-icon="logout">Logout</button>
         </nav>
       </aside>
@@ -219,6 +221,7 @@
                 <label class="full-span scanner-field">Scan barcode / SKU<input id="saleBarcode" autocomplete="off" placeholder="Scan medicine barcode here"></label>
                 <label>Customer<select id="saleCustomer" required></select></label>
                 <label>Invoice date<input id="saleDate" type="date" required></label>
+                <label>Due date<input id="saleDueDate" type="date"></label>
                 <div class="sale-items-editor full-span">
                   <div class="sale-items-toolbar">
                     <div>
@@ -276,10 +279,20 @@
                     <option>Scheduled</option>
                   </select>
                 </label>
-                <label class="sale-payment-field">Initial payment<input id="saleInitialPayment" type="number" min="0" step="0.001" value="0"></label>
-                <label class="sale-payment-field">
+                <label>
                   Payment method
                   <select id="salePaymentMethod">
+                    <option>Cash</option>
+                    <option>Bank Transfer</option>
+                    <option>Cheque</option>
+                    <option>Credit / On Account</option>
+                    <option>Other</option>
+                  </select>
+                </label>
+                <label class="sale-payment-field">Amount paid now<input id="saleInitialPayment" type="number" min="0" step="0.001" value="0"></label>
+                <label class="sale-payment-field">
+                  Paid now method
+                  <select id="saleInitialPaymentMethod">
                     <option>Cash</option>
                     <option>Bank Transfer</option>
                     <option>Cheque</option>
@@ -287,6 +300,7 @@
                   </select>
                 </label>
                 <label class="sale-payment-field">Deposit to<select id="salePaymentAccount"></select></label>
+                <div class="sale-credit-summary full-span" id="saleCreditSummary"></div>
                 <label class="checkbox-field"><input id="saleExpiredOverride" type="checkbox"> Admin override for expired batch</label>
                 <label class="full-span">Notes<input id="saleNotes" placeholder="Optional invoice note"></label>
                 <div class="button-row full-span">
@@ -343,6 +357,115 @@
               </table>
             </div>
           </section>
+        </section>
+
+        <section class="view" id="customerDebtsView">
+          <section class="panel">
+            <div class="panel-header">
+              <h3>Customer Debt Summary</h3>
+              <button class="button text" id="printSelectedStatement" type="button">Print statement</button>
+            </div>
+            <div class="report-cards" id="debtSummaryCards"></div>
+          </section>
+
+          <section class="panel report-filters">
+            <div class="panel-header">
+              <h3>Debt Filters</h3>
+              <div class="segmented" role="group" aria-label="Debt status filters">
+                <button class="segment active" type="button" data-debt-filter="all">All</button>
+                <button class="segment" type="button" data-debt-filter="due">Due</button>
+                <button class="segment" type="button" data-debt-filter="overdue">Overdue</button>
+                <button class="segment" type="button" data-debt-filter="dueSoon">Due soon</button>
+                <button class="segment" type="button" data-debt-filter="paid">Paid</button>
+              </div>
+            </div>
+            <div class="form-grid">
+              <label>Search customers<input id="debtSearch" type="search" placeholder="Customer, phone, invoice"></label>
+              <label>
+                Sort by
+                <select id="debtSort">
+                  <option value="remaining-desc">Remaining balance</option>
+                  <option value="overdue-desc">Overdue first</option>
+                  <option value="due-asc">Nearest due date</option>
+                  <option value="customer-asc">Customer name</option>
+                  <option value="debt-desc">Total debt</option>
+                  <option value="paid-desc">Total paid</option>
+                </select>
+              </label>
+            </div>
+          </section>
+
+          <div class="report-grid">
+            <section class="panel">
+              <div class="panel-header"><h3>Customer Debts</h3></div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Customer</th>
+                      <th>Total Debt</th>
+                      <th>Total Paid</th>
+                      <th>Remaining Balance</th>
+                      <th>Nearest Due Date</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody id="customerDebtTable"></tbody>
+                </table>
+              </div>
+            </section>
+
+            <section class="panel">
+              <div class="panel-header"><h3>Aging Report</h3></div>
+              <div class="report-cards aging-cards" id="agingReportCards"></div>
+              <div class="table-wrap compact aging-table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Company</th>
+                      <th>Invoice Age</th>
+                      <th>Invoices</th>
+                    </tr>
+                  </thead>
+                  <tbody id="agingReportTable"></tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+
+          <div class="split-layout debts-workspace">
+            <section class="panel form-panel" id="customerDebtPaymentPanel">
+              <div class="panel-header"><h3>Record Payment</h3></div>
+              <form id="debtPaymentForm" class="form-grid">
+                <label>Customer<select id="debtPaymentCustomer" required></select></label>
+                <label>Invoice<select id="debtPaymentInvoice" required></select></label>
+                <label>Amount<input id="debtPaymentAmount" type="number" min="0" step="0.001" required></label>
+                <label>Date<input id="debtPaymentDate" type="date" required></label>
+                <label>
+                  Payment method
+                  <select id="debtPaymentMethod">
+                    <option>Cash</option>
+                    <option>Bank Transfer</option>
+                    <option>Cheque</option>
+                    <option>Other</option>
+                  </select>
+                </label>
+                <label>Bank/cashbox<select id="debtPaymentAccount"></select></label>
+                <label class="full-span">Notes<input id="debtPaymentNotes" placeholder="Payment notes"></label>
+                <button class="button primary full-span" type="submit">Save payment receipt</button>
+              </form>
+            </section>
+
+            <section class="panel" id="customerDebtDetailPanel">
+              <div class="panel-header">
+                <h3>Customer Debt Details</h3>
+                <div class="button-row">
+                  <button class="button ghost" id="openCustomerStatement" type="button">Statement</button>
+                </div>
+              </div>
+              <div id="customerDebtDetail"></div>
+            </section>
+          </div>
         </section>
 
         <section class="view" id="purchasesView">
@@ -422,18 +545,81 @@
         <section class="view" id="customersView">
           <div class="split-layout">
             <section class="panel form-panel">
-              <div class="panel-header"><h3>Add Customer</h3></div>
+              <div class="panel-header"><h3 id="customerFormTitle">Add Customer</h3></div>
               <form id="customerForm" class="form-grid">
+                <input id="customerId" type="hidden">
                 <label>Customer / pharmacy<input id="customerName" required placeholder="Customer or pharmacy name"></label>
                 <label>Phone<input id="customerPhone" required placeholder="+218..."></label>
                 <label>Email<input id="customerEmail" type="email" placeholder="customer@example.com"></label>
                 <label>Address<input id="customerAddress" placeholder="Benghazi"></label>
-                <button class="button primary full-span" type="submit">Save customer</button>
+                <label>Credit limit<input id="customerCreditLimit" type="number" min="0" step="0.001" value="0"></label>
+                <div class="button-row full-span">
+                  <button class="button primary" id="customerSubmitButton" type="submit">Save customer</button>
+                  <button class="button ghost hidden" id="cancelCustomerEdit" type="button">Cancel edit</button>
+                </div>
               </form>
             </section>
             <section class="panel">
               <div class="panel-header"><h3>Customers</h3></div>
               <div class="entity-grid" id="customerCards"></div>
+            </section>
+          </div>
+        </section>
+
+        <section class="view" id="partnersView">
+          <div id="partnersListView" class="partners-list-view">
+            <section class="panel partners-toolbar">
+              <div>
+                <h3>Partners</h3>
+                <span class="subtle">Manage partner agreements and profit sharing.</span>
+              </div>
+              <div class="partners-toolbar-actions">
+                <label class="panel-search">
+                  Search partners
+                  <input id="partnerSearch" type="search" placeholder="Partner or linked medicine">
+                </label>
+                <button class="button primary" id="openPartnerForm" type="button">+ Add Partner</button>
+              </div>
+            </section>
+
+            <section class="panel partner-form-panel hidden" id="partnerFormPanel">
+              <div class="panel-header">
+                <div>
+                  <h3 id="partnerFormTitle">Add Partner</h3>
+                  <span class="subtle">Assign product batches after saving the partner.</span>
+                </div>
+              </div>
+              <form id="partnerForm" class="form-grid">
+                <input id="partnerId" type="hidden">
+                <label class="full-span">Partner name<input id="partnerName" required placeholder="Partner name"></label>
+                <div class="button-row full-span">
+                  <button class="button primary" id="partnerSubmitButton" type="submit">Save partner</button>
+                  <button class="button ghost" id="cancelPartnerEdit" type="button">Cancel</button>
+                </div>
+              </form>
+            </section>
+
+            <section class="panel partner-list-panel">
+              <div class="partner-list-heading" aria-hidden="true">
+                <span>Name</span>
+                <span>Linked Products</span>
+                <span>Partner Share</span>
+                <span>Actions</span>
+              </div>
+              <div class="partner-list" id="partnerCards"></div>
+            </section>
+          </div>
+
+          <div id="partnerDetailsView" class="partner-details-view hidden">
+            <div class="partner-details-toolbar">
+              <button class="button ghost" id="backToPartners" type="button">← Partners</button>
+              <div>
+                <h3 id="partnerDetailsTitle">Partner Details</h3>
+                <span class="subtle" id="partnerDetailsSubtitle"></span>
+              </div>
+            </div>
+            <section class="panel partner-detail-panel">
+              <div id="partnerDetail"></div>
             </section>
           </div>
         </section>
@@ -530,19 +716,29 @@
                 </table>
               </div>
             </section>
-            <section class="panel">
-              <div class="panel-header"><h3>Reorder Plan</h3></div>
-              <div class="table-wrap">
+            <section class="panel bonus-report-panel">
+              <div class="panel-header"><h3>Bonus Report</h3></div>
+              <div class="form-grid bonus-report-filters">
+                <label>Customer / Company<select id="bonusReportCustomer"></select></label>
+                <label>Product<select id="bonusReportProduct"></select></label>
+                <label>Date range — From<input id="bonusReportDateFrom" type="date"></label>
+                <label>Date range — To<input id="bonusReportDateTo" type="date"></label>
+                <button class="button ghost" id="clearBonusReportFilters" type="button">Clear Filters</button>
+              </div>
+              <div class="bonus-report-summary">Total Bonus: <strong id="bonusReportTotal">0 units</strong></div>
+              <div class="table-wrap bonus-report-table">
                 <table>
                   <thead>
                     <tr>
-                      <th>Medicine</th>
-                      <th>Current</th>
-                      <th>Reorder at</th>
-                      <th>Suggested order</th>
+                      <th>Customer / Company</th>
+                      <th>Product</th>
+                      <th>Invoice</th>
+                      <th>Date</th>
+                      <th>Bonus Qty</th>
+                      <th>Actions</th>
                     </tr>
                   </thead>
-                  <tbody id="reorderReport"></tbody>
+                  <tbody id="bonusReportTable"></tbody>
                 </table>
               </div>
             </section>
@@ -609,12 +805,17 @@
         </section>
 
         <section class="view" id="expensesView">
-          <div class="split-layout">
-            <section class="panel form-panel">
-              <div class="panel-header"><h3>New Expense</h3></div>
+          <div class="expenses-entry-grid">
+            <section class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3>General Expenses</h3>
+                  <span class="subtle">For regular company expenses.</span>
+                </div>
+              </div>
               <form id="expenseForm" class="form-grid">
                 <label>Date<input id="expenseDate" type="date" required></label>
-                <label>Category<select id="expenseCategory" required></select></label>
+                <label>Description<input id="expenseDescription" required placeholder="Office supplies"></label>
                 <label>Amount<input id="expenseAmount" type="number" min="0" step="0.001" required></label>
                 <label>
                   Payment method
@@ -627,24 +828,84 @@
                 </label>
                 <label>Paid from<select id="expenseAccount"></select></label>
                 <label class="full-span">Notes<input id="expenseNotes" placeholder="Expense notes"></label>
-                <button class="button primary full-span" type="submit">Save expense</button>
+                <button class="button primary full-span" type="submit">Save general expense</button>
               </form>
             </section>
+
             <section class="panel">
-              <div class="panel-header"><h3>Expense History</h3></div>
+              <div class="panel-header">
+                <div>
+                  <h3>Vendor Expenses</h3>
+                  <span class="subtle">For expenses associated with saved vendors.</span>
+                </div>
+              </div>
+              <form id="vendorExpenseForm" class="form-grid">
+                <label>Date<input id="vendorExpenseDate" type="date" required></label>
+                <div class="field-group full-span">
+                  <label for="vendorExpenseVendorSearch">Vendor</label>
+                  <div class="inline-picker">
+                    <input id="vendorExpenseVendorSearch" list="vendorExpenseVendorOptions" required placeholder="Search vendor">
+                    <input id="vendorExpenseVendorId" type="hidden">
+                    <button class="button ghost" id="openQuickVendorDialog" type="button">+ Add New Vendor</button>
+                  </div>
+                  <datalist id="vendorExpenseVendorOptions"></datalist>
+                </div>
+                <label>Description<input id="vendorExpenseDescription" required placeholder="Printing 5,000 product boxes"></label>
+                <label>Amount<input id="vendorExpenseAmount" type="number" min="0" step="0.001" required></label>
+                <label>
+                  Payment method
+                  <select id="vendorExpenseMethod">
+                    <option>Cash</option>
+                    <option>Bank Transfer</option>
+                    <option>Cheque</option>
+                    <option>Other</option>
+                  </select>
+                </label>
+                <label>Paid from<select id="vendorExpenseAccount"></select></label>
+                <label class="full-span">Notes<input id="vendorExpenseNotes" placeholder="Expense notes"></label>
+                <button class="button primary full-span" type="submit">Save vendor expense</button>
+              </form>
+            </section>
+          </div>
+
+          <div class="split-layout expenses-history-grid">
+            <section class="panel">
+              <div class="panel-header"><h3>General Expense History</h3></div>
               <div class="table-wrap">
                 <table>
                   <thead>
                     <tr>
                       <th>Date</th>
-                      <th>Category</th>
+                      <th>Description</th>
                       <th>Amount</th>
+                      <th>Payment method</th>
                       <th>Paid from</th>
                       <th>Notes</th>
                       <th>Actions</th>
                     </tr>
                   </thead>
-                  <tbody id="expenseTable"></tbody>
+                  <tbody id="generalExpenseTable"></tbody>
+                </table>
+              </div>
+            </section>
+
+            <section class="panel">
+              <div class="panel-header"><h3>Vendor Expense History</h3></div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Date</th>
+                      <th>Vendor</th>
+                      <th>Description</th>
+                      <th>Amount</th>
+                      <th>Payment method</th>
+                      <th>Paid from</th>
+                      <th>Notes</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="vendorExpenseTable"></tbody>
                 </table>
               </div>
             </section>
@@ -911,6 +1172,42 @@
         <label>Delivery person<input id="deliveryPerson" placeholder="Company representative"></label>
         <label class="full-span">Notes<input id="deliveryNotes" placeholder="Delivery notes"></label>
         <button class="button primary full-span" type="submit">Generate receipt</button>
+      </form>
+    </dialog>
+
+    <dialog id="bonusReportEditDialog">
+      <div class="dialog-header">
+        <h3>Edit Bonus</h3>
+        <button class="icon-button" id="closeBonusReportEditDialog" type="button" aria-label="Close bonus editor">x</button>
+      </div>
+      <form id="bonusReportEditForm" class="dialog-form form-grid">
+        <label>Customer / Company<select id="bonusEditCustomer" required></select></label>
+        <label>Product<select id="bonusEditProduct" required></select></label>
+        <label>Invoice<select id="bonusEditInvoice" required></select></label>
+        <label>Date<input id="bonusEditDate" type="date" required></label>
+        <label>Bonus Qty<input id="bonusEditQuantity" type="number" min="1" step="1" required></label>
+        <p class="subtle full-span bonus-edit-note">Customer and date belong to the selected invoice and will update that invoice.</p>
+        <div class="dialog-actions full-span">
+          <button class="button ghost" id="cancelBonusReportEdit" type="button">Cancel</button>
+          <button class="button primary" type="submit">Save Bonus</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="quickVendorDialog">
+      <div class="dialog-header">
+        <h3>Add Vendor</h3>
+        <button class="icon-button" id="closeQuickVendorDialog" type="button" aria-label="Close vendor dialog">x</button>
+      </div>
+      <form id="quickVendorForm" class="dialog-form form-grid">
+        <label>Name<input id="quickVendorName" required placeholder="Al Noor Printing"></label>
+        <label>Phone<input id="quickVendorPhone" placeholder="+218..."></label>
+        <label>Type / Activity<input id="quickVendorType" placeholder="Printing company"></label>
+        <label class="full-span">Notes<input id="quickVendorNotes" placeholder="Vendor notes"></label>
+        <div class="dialog-actions full-span">
+          <button class="button ghost" type="button" id="cancelQuickVendor">Cancel</button>
+          <button class="button primary" type="submit">Save vendor</button>
+        </div>
       </form>
     </dialog>
 

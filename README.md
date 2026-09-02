@@ -51,9 +51,11 @@ Password: admin123
 - Delete sale/invoice action that restores sold stock and reverses linked payment transactions
 - Goods Delivery Receipt / Customer Receiving Receipt generation and print view
 - Partial and full customer payment receipts with receipt numbers and remaining balances
-- Customer balance tracking with unpaid and partially paid invoice counts
+- Customer debt workspace with credit limits, due dates, aging, statements, and payment receipts
 - Accounting dashboard for sales, purchases, receivables, payables, gross profit, net profit, expenses, salaries, withdrawals, cashbox, and bank accounts
-- Expense, payroll, withdrawal, cashbox, bank account, and internal transfer tracking
+- General and vendor-linked expense tracking, including vendor history and quick vendor creation
+- Profit-sharing partners with medicine-specific percentage allocations
+- Payroll, withdrawal, cashbox, bank account, and internal transfer tracking
 - Main Cashbox, Al Nouran Bank, Jumhouria Bank, and ability to add more bank accounts
 - User roles, starting with one admin account
 - Reports for sales, purchases, customer balances, supplier balances, expenses, salaries, withdrawals, account statements, profit/loss, expiry risk, and reorder plan

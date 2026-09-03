@@ -16,24 +16,13 @@ Then open:
 http://localhost:4280
 ```
 
-To let another computer on the same Wi-Fi/network open it, run:
+For production, run the app behind HTTPS and a reverse proxy. Do not expose the development HTTP listener directly to a LAN or the public internet. `NODE_ENV=production` requires PostgreSQL, HSTS, secure cookies, a backup-signing secret, a separate session-signing secret, and loopback-only binding.
 
-```bash
-HOST=0.0.0.0 PORT=4280 /Users/macbook/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node server.js
-```
+## First administrator / legacy-password rotation
 
-Then open the Mac's network address from the other computer, for example:
+There is no built-in administrator password. Before the first start, or to rotate a legacy account that used the former known default password, set `ALNAWAA_BOOTSTRAP_ADMIN_EMAIL` and `ALNAWAA_BOOTSTRAP_ADMIN_PASSWORD` in a private runtime environment. The password must be at least 12 characters and contain upper-case, lower-case, and numeric characters. The configured email must match an existing administrator unless the database contains no usable administrator.
 
-```text
-http://172.20.10.2:4280
-```
-
-## Admin Login
-
-```text
-Email: admin@alnawaaerp.com
-Password: admin123
-```
+The bootstrap credentials are single-use: the application records their use and refuses the next start until both bootstrap variables are removed. Never commit `.env`, database files, or backups. New and changed passwords use memory-hard scrypt; a successful legacy-password login upgrades the old PBKDF2 hash.
 
 ## What This Version Includes
 
@@ -48,7 +37,7 @@ Password: admin123
 - Purchases that add stock and track supplier balances
 - Sales invoices with multiple medicine line items, optional FREE bonus items, per-batch stock deduction, and expired-batch blocking unless an admin override is used
 - Invoice preview and print with batch number, production date, expiry date, payment history, and signatures
-- Delete sale/invoice action that restores sold stock and reverses linked payment transactions
+- Void sale/invoice action with a mandatory reason, immutable financial evidence, stock restoration, and linked payment reversal
 - Goods Delivery Receipt / Customer Receiving Receipt generation and print view
 - Partial and full customer payment receipts with receipt numbers and remaining balances
 - Customer debt workspace with credit limits, due dates, aging, statements, and payment receipts
@@ -57,7 +46,7 @@ Password: admin123
 - Profit-sharing partners with medicine-specific percentage allocations
 - Payroll, withdrawal, cashbox, bank account, and internal transfer tracking
 - Main Cashbox, Al Nouran Bank, Jumhouria Bank, and ability to add more bank accounts
-- User roles, starting with one admin account
+- User roles, with administrator credentials configured at deployment time
 - Reports for sales, purchases, customer balances, supplier balances, expenses, salaries, withdrawals, account statements, profit/loss, expiry risk, and reorder plan
 - Branded printable document templates and CSV report export
 - Module toggles for barcode, payments, delivery, and accounting
@@ -68,8 +57,10 @@ The database starts blank: no sample medicines, suppliers, customers, purchases,
 
 ## Public Deployment Note
 
-This is ready as a local official build. Before using it as a real public business system, move the database to PostgreSQL or MySQL, enable HTTPS, configure backups, use real domain hosting, and review medicine-business compliance and security requirements.
+This remediation does not by itself establish production readiness; complete the final production audit after configuring the environment. Before using it as a real public business system, use PostgreSQL, enable HTTPS and HSTS, configure monitored encrypted backups, restrict database/network access, use a real domain, and review medicine-business compliance and security requirements. Browser restore/reset is disabled in production unless `ALNAWAA_ENABLE_DESTRUCTIVE_RESTORE=true` is set for a controlled maintenance window and the administrator re-enters their current password.
 
 ## PostgreSQL Migration
 
-Use `MIGRATION.md` for the VPS migration commands and `BACKUP.md` for backup, restore, and rollback instructions. The original JSON files remain supported as a fallback until PostgreSQL import validation is completed.
+Use `MIGRATION.md` for the VPS migration commands and `BACKUP.md` for backup, restore, and rollback instructions. JSON fallback requires the explicit `ALNAWAA_ALLOW_JSON_FALLBACK=true` setting when `DATABASE_URL` is configured.
+
+Build and migrate with the Prisma CLI, then remove both development and optional peer tooling before creating the public runtime artifact: `npm run runtime:prune && npm run runtime:verify`. This is required because npm can otherwise retain Prisma's optional CLI peer alongside `@prisma/client` even with `--omit=dev` alone.

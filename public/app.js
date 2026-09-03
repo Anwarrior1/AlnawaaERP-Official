@@ -1,5 +1,6 @@
 let state = null;
 let currentUser = null;
+let csrfToken = "";
 let activeView = "dashboard";
 let inventoryFilter = "all";
 let selectedInvoiceId = null;
@@ -31,6 +32,7 @@ let alertsPanelExpanded = localStorage.getItem("alnawaa_alerts_expanded") !== "f
 let dashboardMotion = null;
 let dashboardMotionLoading = false;
 let customerDebtsRenderDate = "";
+const pendingIdempotencyKeys = new Map();
 
 const translations = {
   ar: {
@@ -346,7 +348,7 @@ function renderUserMenu() {
   if (settingsLabel) settingsLabel.textContent = t("Settings/Profile");
   if (logoutLabel) logoutLabel.textContent = t("Logout");
   if (!avatar) return;
-  const image = storedProfileImage() || currentUser?.profileImage || currentUser?.avatarUrl || currentUser?.imageUrl;
+  const image = safeProfileImage(storedProfileImage() || currentUser?.profileImage || currentUser?.avatarUrl || currentUser?.imageUrl);
   avatar.innerHTML = image
     ? `<img src="${escapeHtml(image)}" alt="">`
     : iconSvg("user");
@@ -360,6 +362,16 @@ function profileImageStorageKey() {
 function storedProfileImage() {
   const key = profileImageStorageKey();
   return key ? localStorage.getItem(key) : "";
+}
+
+function safeProfileImage(value) {
+  // Profile photos are always re-encoded by resizeProfileImage. Do not render
+  // arbitrary image URLs or SVG/data payloads from local storage or API data.
+  return typeof value === "string"
+    && value.length <= 500000
+    && /^data:image\/jpeg;base64,[a-z0-9+/=]+$/i.test(value)
+    ? value
+    : "";
 }
 
 function saveStoredProfileImage(image) {
@@ -401,8 +413,8 @@ function resizeProfileImage(image) {
 async function handleProfileImageSelection(event) {
   const file = event.target.files?.[0];
   if (!file) return;
-  if (!file.type.startsWith("image/")) {
-    toast("Choose an image file.");
+  if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 5 * 1024 * 1024) {
+    toast("Choose a JPEG, PNG, or WebP image smaller than 5 MB.");
     event.target.value = "";
     return;
   }
@@ -710,6 +722,7 @@ async function checkSession() {
   try {
     const response = await api("/api/me", { silentAuth: true });
     currentUser = response.user;
+    csrfToken = response.csrfToken || "";
     await loadApp();
   } catch {
     showLogin();
@@ -729,6 +742,7 @@ async function login(event) {
       skipAuthRedirect: true,
     });
     currentUser = response.user;
+    csrfToken = response.csrfToken || "";
     await loadApp();
     toast(`Welcome, ${currentUser.name}.`);
   } catch (error) {
@@ -740,6 +754,7 @@ async function logout() {
   await api("/api/logout", { method: "POST", skipAuthRedirect: true }).catch(() => {});
   state = null;
   currentUser = null;
+  csrfToken = "";
   showLogin();
 }
 
@@ -789,13 +804,53 @@ async function api(path, options = {}) {
     request.body = JSON.stringify(options.body);
   }
 
-  const response = await fetch(path, request);
-  const contentType = response.headers.get("content-type") || "";
-  const payload = contentType.includes("application/json") ? await response.json() : await response.text();
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method) && path !== "/api/login" && csrfToken) {
+    headers["X-CSRF-Token"] = csrfToken;
+  }
+
+  const isProtectedMutation = ["POST", "PUT", "PATCH", "DELETE"].includes(request.method)
+    && !["/api/login", "/api/logout", "/api/me/account"].includes(path);
+  const idempotencySignature = isProtectedMutation
+    ? `${request.method}:${path}:${request.body || ""}`
+    : "";
+  if (idempotencySignature) {
+    const existing = pendingIdempotencyKeys.get(idempotencySignature);
+    const key = existing?.key || createIdempotencyKey();
+    pendingIdempotencyKeys.set(idempotencySignature, { key, createdAt: existing?.createdAt || Date.now() });
+    headers["Idempotency-Key"] = key;
+    cleanupIdempotencyKeys();
+  }
+
+  let response;
+  let payload;
+  try {
+    response = await fetch(path, request);
+    const contentType = response.headers.get("content-type") || "";
+    payload = contentType.includes("application/json") ? await response.json() : await response.text();
+  } catch (error) {
+    // Retain the key for a network retry: PostgreSQL can safely recognize it.
+    throw error;
+  }
 
   if (response.status === 401 && !options.skipAuthRedirect && !options.silentAuth) showLogin();
   if (!response.ok) throw new Error(payload?.error || "Request failed");
+  if (idempotencySignature) pendingIdempotencyKeys.delete(idempotencySignature);
   return payload;
+}
+
+function createIdempotencyKey() {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID().replace(/-/g, "");
+  if (!globalThis.crypto?.getRandomValues) return `k${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+  const bytes = new Uint8Array(24);
+  globalThis.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function cleanupIdempotencyKeys() {
+  const cutoff = Date.now() - (10 * 60 * 1000);
+  for (const [signature, entry] of pendingIdempotencyKeys) {
+    if (entry.createdAt < cutoff || pendingIdempotencyKeys.size > 500) pendingIdempotencyKeys.delete(signature);
+  }
 }
 
 function setView(viewName) {
@@ -2972,6 +3027,7 @@ async function saveAccount(event) {
   try {
     const response = await api("/api/me/account", { method: "PATCH", body: payload });
     currentUser = response.user;
+    csrfToken = response.csrfToken || "";
     renderUserMenu();
     await reloadData();
     fillAccountForm();
@@ -2989,10 +3045,17 @@ async function deleteUser(id) {
   await reloadData();
 }
 
-async function deleteRecord(path, confirmMessage, successMessage, afterReload) {
+async function deleteRecord(path, confirmMessage, successMessage, afterReload, requiresVoidReason = false) {
   if (!confirm(confirmMessage)) return;
+  let body;
+  if (requiresVoidReason) {
+    const reason = prompt("Void reason (required for the financial audit trail):");
+    if (reason === null) return;
+    if (reason.trim().length < 3) return toast("Enter a void reason of at least 3 characters.");
+    body = { reason: reason.trim() };
+  }
   try {
-    await api(path, { method: "DELETE" });
+    await api(path, { method: "DELETE", body });
     await reloadData();
     if (afterReload) afterReload();
     toast(successMessage);
@@ -3073,10 +3136,9 @@ function openBankAccountEditor(id) {
   const account = state.bankAccounts.find((item) => item.id === id);
   if (!isBankAccountEditable(account)) return;
   editingBankAccountId = account.id;
-  document.getElementById("bankAccountEditOpening").value = account.openingBalance;
-  document.getElementById("bankAccountEditDeposits").value = account.totalDeposits;
-  document.getElementById("bankAccountEditWithdrawals").value = account.totalWithdrawals;
   document.getElementById("bankAccountEditCurrent").value = account.currentBalance;
+  document.getElementById("bankAccountAdjustment").value = "";
+  document.getElementById("bankAccountAdjustmentReason").value = "";
   elements.bankAccountEditDialog.showModal();
 }
 
@@ -3094,10 +3156,9 @@ async function saveBankAccountEdit(event) {
     await api(`/api/bank-accounts/${encodeURIComponent(editingBankAccountId)}`, {
       method: "PATCH",
       body: {
-        openingBalance: getNumber("bankAccountEditOpening"),
-        totalDeposits: getNumber("bankAccountEditDeposits"),
-        totalWithdrawals: getNumber("bankAccountEditWithdrawals"),
-        currentBalance: getNumber("bankAccountEditCurrent"),
+        adjustmentAmount: getNumber("bankAccountAdjustment"),
+        reason: getValue("bankAccountAdjustmentReason"),
+        date: new Date().toISOString().slice(0, 10),
       },
     });
     closeBankAccountEditor();
@@ -3113,8 +3174,10 @@ function deletePurchase(id) {
   if (!purchase) return;
   deleteRecord(
     `/api/purchases/${encodeURIComponent(id)}`,
-    `Delete this purchase for ${medicineName(purchase.medicineId)}? This reverses attached supplier payments and removes the received stock.`,
-    "Purchase deleted and stock/payment effects reversed."
+    `Void this purchase for ${medicineName(purchase.medicineId)}? This reverses attached supplier payments and removes the received stock.`,
+    "Purchase voided and stock/payment effects reversed.",
+    undefined,
+    true
   );
 }
 
@@ -3123,8 +3186,10 @@ function deleteSupplierPayment(id) {
   if (!payment) return;
   deleteRecord(
     `/api/supplier-payments/${encodeURIComponent(id)}`,
-    `Delete supplier payment voucher ${payment.voucherNumber}?`,
-    "Supplier payment deleted and account balance reversed."
+    `Void supplier payment voucher ${payment.voucherNumber}?`,
+    "Supplier payment voided and account balance reversed.",
+    undefined,
+    true
   );
 }
 
@@ -3133,9 +3198,10 @@ function deleteCustomerPayment(id) {
   if (!payment) return;
   deleteRecord(
     `/api/customer-payments/${encodeURIComponent(id)}`,
-    `Delete payment receipt ${payment.receiptNumber}?`,
-    "Payment receipt deleted and invoice balance updated.",
-    refreshOpenInvoice
+    `Void payment receipt ${payment.receiptNumber}?`,
+    "Payment receipt voided and invoice balance updated.",
+    refreshOpenInvoice,
+    true
   );
 }
 
@@ -3146,9 +3212,10 @@ function deleteLatestDeliveryReceipt() {
   if (!receipt) return toast("No delivery receipt exists for this invoice yet.");
   deleteRecord(
     `/api/delivery-receipts/${encodeURIComponent(receipt.id)}`,
-    `Delete delivery receipt ${receipt.receiptNumber}?`,
-    "Delivery receipt deleted.",
-    refreshOpenInvoice
+    `Void delivery receipt ${receipt.receiptNumber}?`,
+    "Delivery receipt voided.",
+    refreshOpenInvoice,
+    true
   );
 }
 
@@ -3158,8 +3225,10 @@ function deleteExpense(id) {
   const salaryNote = expense.source === "salary" ? " The linked salary payment will also be removed." : "";
   deleteRecord(
     `/api/expenses/${encodeURIComponent(id)}`,
-    `Delete expense ${expense.expenseNumber}? This reverses the bank/cashbox transaction.${salaryNote}`,
-    "Expense deleted and account balance reversed."
+    `Void expense ${expense.expenseNumber}? This reverses the bank/cashbox transaction.${salaryNote}`,
+    "Expense voided and account balance reversed.",
+    undefined,
+    true
   );
 }
 
@@ -3168,8 +3237,10 @@ function deleteSalary(id) {
   if (!salary) return;
   deleteRecord(
     `/api/salaries/${encodeURIComponent(id)}`,
-    `Delete salary payment for ${salary.employeeName}? This removes the linked salary expense too.`,
-    "Salary payment deleted and linked expense reversed."
+    `Void salary payment for ${salary.employeeName}? This removes the linked salary expense too.`,
+    "Salary payment voided and linked expense reversed.",
+    undefined,
+    true
   );
 }
 
@@ -3178,8 +3249,10 @@ function deleteWithdrawal(id) {
   if (!withdrawal) return;
   deleteRecord(
     `/api/withdrawals/${encodeURIComponent(id)}`,
-    `Delete withdrawal ${withdrawal.type}? This reverses the account movement.`,
-    "Withdrawal deleted and account balance reversed."
+    `Void withdrawal ${withdrawal.type}? This reverses the account movement.`,
+    "Withdrawal voided and account balance reversed.",
+    undefined,
+    true
   );
 }
 
@@ -3198,8 +3271,10 @@ function deleteInternalTransfer(id) {
   if (!transfer) return;
   deleteRecord(
     `/api/internal-transfers/${encodeURIComponent(id)}`,
-    `Delete transfer ${transfer.transferNumber}? This reverses both account movements.`,
-    "Internal transfer deleted and both balances reversed."
+    `Void transfer ${transfer.transferNumber}? This reverses both account movements.`,
+    "Internal transfer voided and both balances reversed.",
+    undefined,
+    true
   );
 }
 
@@ -3966,16 +4041,19 @@ async function markInvoicePaid() {
 async function deleteSale(id) {
   const sale = state.sales.find((item) => item.id === id);
   if (!sale) return;
-  const message = `Delete ${sale.invoiceNumber}? This removes the sale/invoice, receipts, and returns sold quantities to stock.`;
+  const message = `Void ${sale.invoiceNumber}? This reverses the sale/invoice, receipts, and returns sold quantities to stock.`;
   if (!confirm(message)) return;
+  const reason = prompt("Void reason (required for the financial audit trail):");
+  if (reason === null) return;
+  if (reason.trim().length < 3) return toast("Enter a void reason of at least 3 characters.");
   try {
-    await api(`/api/sales/${encodeURIComponent(id)}`, { method: "DELETE" });
+    await api(`/api/sales/${encodeURIComponent(id)}`, { method: "DELETE", body: { reason: reason.trim() } });
     if (selectedInvoiceId === id && elements.invoiceDialog.open) {
       elements.invoiceDialog.close();
       selectedInvoiceId = null;
     }
     await reloadData();
-    toast(`${sale.invoiceNumber} deleted and stock restored.`);
+    toast(`${sale.invoiceNumber} voided and stock restored.`);
   } catch (error) {
     toast(error.message);
   }
@@ -4619,6 +4697,9 @@ async function importSelectedBackup() {
     toast("Choose a .json backup file.");
     return;
   }
+  const currentPassword = prompt("Enter your current administrator password to authorize this destructive restore:");
+  if (currentPassword === null) return;
+  if (!currentPassword) return toast("Current administrator password is required.");
   const button = document.getElementById("confirmImport");
   button.disabled = true;
   try {
@@ -4629,7 +4710,7 @@ async function importSelectedBackup() {
     } catch {
       throw new Error("The selected file is not valid JSON.");
     }
-    state = await api("/api/import", { method: "POST", body: { backup } });
+    state = await api("/api/import", { method: "POST", body: { backup, confirmation: "RESTORE", currentPassword } });
     const session = await api("/api/me");
     currentUser = session.user;
     renderUserMenu();
@@ -4653,8 +4734,11 @@ function formatFileSize(bytes) {
 
 async function resetSystemData() {
   if (!confirm("Reset AlnawaaERP to a blank starting system on this server?")) return;
+  const currentPassword = prompt("Enter your current administrator password to authorize this destructive reset:");
+  if (currentPassword === null) return;
+  if (!currentPassword) return toast("Current administrator password is required.");
   try {
-    state = await api("/api/reset", { method: "POST" });
+    state = await api("/api/reset", { method: "POST", body: { confirmation: "RESET", currentPassword } });
     render();
     toast("Blank system restored.");
   } catch (error) {
@@ -4895,7 +4979,7 @@ function isProtectedAccount(id) {
 }
 
 function isBankAccountEditable(account) {
-  return Boolean(account);
+  return Boolean(account) && currentUser?.role === "Admin";
 }
 
 function supplierPaymentsForPurchase(purchaseId) {
@@ -5197,7 +5281,9 @@ function titleCase(text) {
 }
 
 function csvCell(value) {
-  return `"${String(value ?? "").replaceAll('"', '""')}"`;
+  const text = String(value ?? "");
+  const safeText = /^[=+\-@]/.test(text.trimStart()) ? `'${text}` : text;
+  return `"${safeText.replaceAll('"', '""')}"`;
 }
 
 function escapeHtml(value) {

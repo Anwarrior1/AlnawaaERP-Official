@@ -9,9 +9,15 @@
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate deploy",
     "prisma:dev": "prisma migrate dev",
+    "runtime:prune": "npm prune --omit=dev --omit=optional",
+    "runtime:verify": "npm ls --omit=dev --omit=optional && npm audit --omit=dev --omit=optional",
     "db:import": "node scripts/import-json-to-postgres.js",
     "db:validate": "node scripts/validate-postgres-import.js",
-    "storage:health": "node scripts/storage-health.js"
+    "idempotency:reconcile:report": "node scripts/idempotency-reconciliation-report.js",
+    "storage:health": "node scripts/storage-health.js",
+    "test": "node --test test/*.test.js",
+    "check": "node --check server.js && node --check public/app.js && node --check lib/security.js && node --check lib/postgres-store.js && node --check lib/json-normalize.js && node --check lib/import-validation.js && node --check scripts/import-json-to-postgres.js && node --check scripts/validate-postgres-import.js && node --check scripts/idempotency-reconciliation-report.js && node --check scripts/storage-health.js",
+    "build": "npm run check"
   },
   "dependencies": {
     "@prisma/client": "^6.2.1",

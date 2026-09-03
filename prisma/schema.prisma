@@ -49,7 +49,9 @@ enum SaleItemKind {
 
 model CompanySettings {
   id                   String   @id @default("default")
-  schemaVersion        Int      @default(6)
+  schemaVersion        Int      @default(9)
+  storageRevision      Int      @default(1)
+  bootstrapAdminConfiguredAt DateTime?
   companyName          String
   companySubtitle      String?
   companyDetails       String?
@@ -530,6 +532,7 @@ model AccountTransaction {
   transferIn      InternalTransfer? @relation("InternalTransferInTransaction")
 
   @@index([accountId])
+  @@unique([source, sourceId, accountId])
   @@index([source, sourceId])
   @@index([date])
 }
@@ -574,6 +577,60 @@ model AuditLog {
   @@index([at])
 }
 
+// Stores the original document when a financial record is voided.  It is
+// intentionally append-only from the application: the live document can be
+// removed from operational views without losing the financial evidence.
+model FinancialVoid {
+  id             String   @id
+  entityType     String
+  entityId       String
+  documentNumber String?
+  reason         String
+  snapshot       Json
+  voidedById     String?
+  voidedByName   String?
+  voidedAt       DateTime
+
+  @@unique([entityType, entityId])
+  @@index([voidedAt])
+  @@index([voidedById])
+}
+
+// A durable request ledger prevents a retry or double-click from applying a
+// protected mutation more than once, including when the ERP has multiple
+// application instances.
+model IdempotencyKey {
+  id           String   @id @default(cuid())
+  userId       String
+  method       String
+  path         String
+  key          String
+  requestHash  String
+  status       String   @default("processing")
+  responseCode Int?
+  responseBody Json?
+  createdAt    DateTime @default(now())
+  completedAt  DateTime?
+  uncertainAt  DateTime?
+
+  @@unique([userId, method, path, key])
+  @@index([createdAt])
+}
+
+// Tokens are stored only as SHA-256 digests. The raw token remains only in the
+// Secure/HttpOnly browser cookie, allowing revocation across every app worker.
+model Session {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+
+  @@index([userId, expiresAt])
+  @@index([expiresAt])
+}
+
 model JsonBackupSnapshot {
   id           String   @id @default(cuid())
   sourcePath   String   @unique
@@ -589,7 +646,7 @@ model ImportBatch {
   sha256       String   @unique
   importedAt   DateTime @default(now())
   recordCounts Json
-  rawJson      Json
+  rawJson      Json?
   notes        String?
 }
 

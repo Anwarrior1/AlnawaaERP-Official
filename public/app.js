@@ -3,10 +3,19 @@ let currentUser = null;
 let csrfToken = "";
 let activeView = "dashboard";
 let inventoryFilter = "all";
+let editingGeneralExpenseId = null;
+let editingVendorExpenseId = null;
+let editingWithdrawalId = null;
+let editingTransferId = null;
 let selectedInvoiceId = null;
 let selectedPurchaseId = null;
 let selectedDebtCustomerId = null;
 let selectedDebtInvoiceId = null;
+let selectedStatementCustomerId = null;
+let selectedCustomerStatement = null;
+let customerStatementRequestId = 0;
+let customerStatementTextScale = 1;
+let customerStatementLoadPromise = null;
 let selectedPartnerId = null;
 let editingPartnerLinkId = null;
 let editingBonusRecord = null;
@@ -46,6 +55,25 @@ const translations = {
     Sales: "المبيعات",
     Invoices: "الفواتير",
     "Customer Debts": "ديون العملاء",
+    "Customer Account Statement": "كشف حساب العميل",
+    "All time": "كل الوقت",
+    "Custom date range": "نطاق تاريخ مخصص",
+    "Statement period": "فترة الكشف",
+    "Generation date": "تاريخ الإنشاء",
+    "Opening Balance": "الرصيد الافتتاحي",
+    "Total Debit": "إجمالي المدين",
+    "Total Credit": "إجمالي الدائن",
+    "Closing Balance": "الرصيد الختامي",
+    "Running Balance": "الرصيد الجاري",
+    Description: "البيان",
+    Reference: "المرجع",
+    Debit: "مدين",
+    Credit: "دائن",
+    Date: "التاريخ",
+    Phone: "الهاتف",
+    Customer: "العميل",
+    Print: "طباعة",
+    "Download PDF": "تنزيل PDF",
     Purchases: "المشتريات",
     Suppliers: "الموردون",
     Customers: "العملاء",
@@ -214,6 +242,8 @@ const elements = {
   agingReportCards: document.getElementById("agingReportCards"),
   agingReportTable: document.getElementById("agingReportTable"),
   customerDebtDetail: document.getElementById("customerDebtDetail"),
+  customerStatementDialog: document.getElementById("customerStatementDialog"),
+  customerStatementPreview: document.getElementById("customerStatementPreview"),
   purchaseTable: document.getElementById("purchaseTable"),
   supplierCards: document.getElementById("supplierCards"),
   customerCards: document.getElementById("customerCards"),
@@ -315,6 +345,7 @@ function renderTopbarActions() {
     ["importData", "upload", "Import backup"],
     ["languageToggle", "globe", currentLanguage === "ar" ? "Switch to English" : "Switch to Arabic"],
     ["themeToggle", currentTheme === "dark" ? "sun" : "moon", currentTheme === "dark" ? "Switch to light mode" : "Switch to dark mode"],
+    ["loginThemeToggle", currentTheme === "dark" ? "sun" : "moon", currentTheme === "dark" ? "Switch to light mode" : "Switch to dark mode"],
   ];
   for (const [id, icon, label] of actions) {
     const button = document.getElementById(id);
@@ -574,6 +605,16 @@ function bindBaseEvents() {
   });
   document.getElementById("languageToggle").addEventListener("click", toggleLanguage);
   document.getElementById("themeToggle").addEventListener("click", toggleTheme);
+  document.getElementById("loginThemeToggle").addEventListener("click", toggleTheme);
+  const loginPasswordToggle = document.getElementById("loginPasswordToggle");
+  loginPasswordToggle.innerHTML = iconSvg("eye");
+  loginPasswordToggle.addEventListener("click", () => {
+    const password = document.getElementById("loginPassword");
+    const visible = password.type === "password";
+    password.type = visible ? "text" : "password";
+    loginPasswordToggle.setAttribute("aria-pressed", String(visible));
+    loginPasswordToggle.setAttribute("aria-label", visible ? "Hide password" : "Show password");
+  });
   document.getElementById("exportData").addEventListener("click", downloadBackup);
   document.getElementById("importData").addEventListener("click", openImportFilePicker);
   elements.importBackupFile.addEventListener("change", handleImportFileSelection);
@@ -583,6 +624,12 @@ function bindBaseEvents() {
   document.getElementById("downloadBackup").addEventListener("click", downloadBackup);
   document.getElementById("resetDemo").addEventListener("click", resetSystemData);
   document.getElementById("closeInvoiceDialog").addEventListener("click", () => elements.invoiceDialog.close());
+  document.getElementById("closeCustomerStatementDialog")?.addEventListener("click", () => elements.customerStatementDialog.close());
+  document.getElementById("customerStatementPeriod")?.addEventListener("change", syncCustomerStatementDateFields);
+  document.getElementById("customerStatementFilters")?.addEventListener("submit", applyCustomerStatementFilters);
+  document.getElementById("customerStatementTextSize")?.addEventListener("input", changeCustomerStatementTextSize);
+  document.getElementById("printCustomerStatement")?.addEventListener("click", printCustomerStatement);
+  document.getElementById("downloadCustomerStatementPdf")?.addEventListener("click", downloadCustomerStatementPdf);
   document.getElementById("printCustomerInvoice").addEventListener("click", () => printSelectedInvoice("customer"));
   document.getElementById("printInternalInvoice").addEventListener("click", () => printSelectedInvoice("internal"));
   document.getElementById("markInvoicePaid").addEventListener("click", markInvoicePaid);
@@ -680,6 +727,8 @@ function bindBaseEvents() {
   document.getElementById("bonusEditInvoice").addEventListener("change", syncBonusEditorFromInvoice);
   document.getElementById("expenseForm").addEventListener("submit", saveExpense);
   document.getElementById("vendorExpenseForm").addEventListener("submit", saveVendorExpense);
+  document.getElementById("cancelExpenseEdit").addEventListener("click", () => resetExpenseEdit(false));
+  document.getElementById("cancelVendorExpenseEdit").addEventListener("click", () => resetExpenseEdit(true));
   document.getElementById("vendorExpenseVendorSearch").addEventListener("input", () => syncVendorPickerSelection("vendorExpense"));
   document.getElementById("vendorExpenseVendorSearch").addEventListener("change", () => syncVendorPickerSelection("vendorExpense"));
   document.getElementById("openQuickVendorDialog").addEventListener("click", () => openQuickVendorDialog("vendorExpense"));
@@ -689,6 +738,8 @@ function bindBaseEvents() {
   document.getElementById("salaryForm").addEventListener("submit", saveSalary);
   document.getElementById("withdrawalForm").addEventListener("submit", saveWithdrawal);
   document.getElementById("transferForm").addEventListener("submit", saveTransfer);
+  document.getElementById("cancelWithdrawalEdit").addEventListener("click", () => resetBankingEdit("withdrawal"));
+  document.getElementById("cancelTransferEdit").addEventListener("click", () => resetBankingEdit("transfer"));
   document.getElementById("bankAccountForm").addEventListener("submit", saveBankAccount);
   document.getElementById("accountForm").addEventListener("submit", saveAccount);
   ["salaryBase", "salaryDeductions", "salaryBonuses", "salaryAdvances"].forEach((id) => {
@@ -1695,12 +1746,254 @@ function renderCustomerDebts() {
             <td>${formatMoney(row.balance)}${row.exceededBy > 0 ? `<br><span class="danger-text">Over by ${formatMoney(row.exceededBy)}</span>` : ""}</td>
             <td>${row.nearestDueDate ? formatDate(row.nearestDueDate) : "N/A"}</td>
             <td>${pill(status.label, status.tone)}</td>
+            <td class="row-actions"><button class="icon-button statement-action" type="button" data-customer-statement="${escapeHtml(row.customerId)}" aria-label="${escapeHtml(t("Customer Account Statement"))}" title="${escapeHtml(t("Customer Account Statement"))}">${iconSvg("customerDebts")}</button></td>
           </tr>
         `;
       }).join("")
-    : emptyTableRow("No customer debts match these filters.", 6);
+    : emptyTableRow("No customer debts match these filters.", 7);
+
+  elements.customerDebtTable.querySelectorAll("[data-customer-statement]").forEach((button) => {
+    button.addEventListener("click", () => openCustomerStatement(button.dataset.customerStatement));
+  });
 
   renderCustomerDebtDetail();
+}
+
+async function openCustomerStatement(customerId) {
+  if (!customerId) return toast("اختر عميلاً أولاً.");
+  selectedStatementCustomerId = customerId;
+  selectedCustomerStatement = null;
+  const period = document.getElementById("customerStatementPeriod");
+  if (period) period.value = "all";
+  syncCustomerStatementDateFields();
+  elements.customerStatementPreview.innerHTML = `<div class="empty-state">جارٍ تحميل كشف الحساب…</div>`;
+  elements.customerStatementDialog.showModal();
+  await loadCustomerStatement();
+}
+
+function syncCustomerStatementDateFields() {
+  const custom = document.getElementById("customerStatementPeriod")?.value === "custom";
+  document.querySelectorAll(".statement-custom-date").forEach((field) => field.classList.toggle("hidden", !custom));
+  for (const id of ["customerStatementFrom", "customerStatementTo"]) {
+    const input = document.getElementById(id);
+    if (input) input.required = custom;
+  }
+}
+
+async function applyCustomerStatementFilters(event) {
+  event.preventDefault();
+  await loadCustomerStatement();
+}
+
+function customerStatementQuery() {
+  if (document.getElementById("customerStatementPeriod")?.value !== "custom") return "";
+  const from = document.getElementById("customerStatementFrom")?.value || "";
+  const to = document.getElementById("customerStatementTo")?.value || "";
+  return `?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
+}
+
+function changeCustomerStatementTextSize(event) {
+  customerStatementTextScale = Math.min(1.4, Math.max(0.8, Number(event.target.value) / 100));
+  document.getElementById("customerStatementTextSizeValue").textContent = `${Math.round(customerStatementTextScale * 100)}%`;
+  if (selectedCustomerStatement) renderLocalCustomerStatement();
+}
+
+function renderLocalCustomerStatement() {
+  if (!selectedCustomerStatement) return;
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d");
+  const measure = (text, size, bold = false) => {
+    context.font = `${bold ? 600 : 400} ${size}px "${bold ? "CairoStatementSemiBold" : "CairoStatementRegular"}"`;
+    return context.measureText(text).width;
+  };
+  selectedCustomerStatement.presentation = CustomerStatementLayout.buildCustomerStatementTemplateLayout(
+    selectedCustomerStatement, state.settings || {}, measure, { textScale: customerStatementTextScale });
+  const html = customerStatementMarkup(selectedCustomerStatement);
+  elements.customerStatementPreview.innerHTML = html;
+  elements.printArea.innerHTML = html;
+}
+
+async function loadCustomerStatement() {
+  if (!selectedStatementCustomerId) return;
+  // Coalesce duplicate Apply/open events for the same data query. Changing
+  // typography never enters this path; stale different-query responses remain
+  // guarded by the request id below.
+  const query = customerStatementQuery();
+  const key = `${selectedStatementCustomerId}${query}`;
+  if (customerStatementLoadPromise?.key === key) return customerStatementLoadPromise.promise;
+  const promise = fetchCustomerStatement(query);
+  customerStatementLoadPromise = { key, promise };
+  try { await promise; }
+  finally { if (customerStatementLoadPromise?.promise === promise) customerStatementLoadPromise = null; }
+}
+
+async function fetchCustomerStatement(query) {
+  const requestId = ++customerStatementRequestId;
+  selectedCustomerStatement = null;
+  elements.customerStatementPreview.innerHTML = `<div class="empty-state">جارٍ تحميل كشف الحساب…</div>`;
+  try {
+    const response = await api(`/api/customers/${encodeURIComponent(selectedStatementCustomerId)}/statement${query}`);
+    await ensureCairoStatementFonts();
+    if (requestId !== customerStatementRequestId) return;
+    selectedCustomerStatement = response.statement;
+    renderLocalCustomerStatement();
+  } catch (error) {
+    if (requestId !== customerStatementRequestId) return;
+    selectedCustomerStatement = null;
+    elements.customerStatementPreview.innerHTML = `<div class="empty-state">${escapeHtml(error.message)}</div>`;
+    toast(error.message);
+  }
+}
+
+async function ensureCairoStatementFonts() {
+  if (!document.fonts) throw new Error("لا يدعم المتصفح تحميل خط كشف الحساب.");
+  const faces = await Promise.all([
+    document.fonts.load('16px "CairoStatementRegular"', "كشف حساب LYD"),
+    document.fonts.load('600 16px "CairoStatementSemiBold"', "كشف حساب LYD"),
+  ]);
+  if (faces.some((loaded) => !loaded.length || loaded.some((face) => face.status !== "loaded"))) {
+    throw new Error("تعذر تحميل خط Cairo لكشف الحساب. تحقق من ملفات الخط وأعد المحاولة.");
+  }
+  await document.fonts.ready;
+}
+
+function customerStatementMarkup(statement) {
+  const layout = statement.presentation;
+  if (!layout || layout.version !== "approved-1-v1") throw new Error("استجابة الخادم لا تتضمن قالب كشف الحساب. أعد تشغيل الخادم وحدّث الصفحة.");
+  const bounds = layout.bounds;
+  const textMarkup = (overlay) => {
+    const rtl = overlay.direction === "rtl";
+    const anchor = overlay.align === "center" ? "middle" : overlay.align === "left" ? (rtl ? "end" : "start") : (rtl ? "start" : "end");
+    const x = overlay.x + (overlay.align === "center" ? overlay.width / 2 : overlay.align === "right" ? overlay.width : 0);
+    const source = overlay.sourceId ? ` data-source-type="${escapeHtml(overlay.sourceType)}" data-source-id="${escapeHtml(overlay.sourceId)}" data-column="${escapeHtml(overlay.column)}"` : "";
+    return `<text class="${overlay.bold ? "statement-text-emphasized" : "statement-text-body"}" x="${x}" y="${overlay.y}" text-anchor="${anchor}" direction="${overlay.direction}" unicode-bidi="isolate" fill="${overlay.fill}" style="font-size:${overlay.fontSize}px;font-weight:${overlay.bold ? 600 : 400}"${source}>${overlay.fullText ? `<title>${escapeHtml(overlay.fullText)}</title>` : ""}${escapeHtml(overlay.text)}</text>`;
+  };
+  return layout.pages.map((page, index) => `
+    <section class="statement-template-page" dir="rtl" lang="ar" aria-label="كشف حساب العميل - صفحة ${index + 1}">
+      <div class="statement-template-bounds" style="left:${bounds.x / layout.page.width * 100}%;top:${bounds.y / layout.page.height * 100}%;width:${bounds.width / layout.page.width * 100}%;height:${bounds.height / layout.page.height * 100}%">
+        <img class="statement-template-image" src="${escapeHtml(layout.templateUrl)}" alt="" aria-hidden="true" width="${layout.image.width}" height="${layout.image.height}">
+        <svg class="statement-template-overlay" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${layout.image.width} ${layout.image.height}" role="img" aria-label="بيانات كشف الحساب">
+          ${page.overlays.map(textMarkup).join("")}
+        </svg>
+      </div>
+    </section>
+  `).join("");
+}
+
+// Retained former presentation; the active statement uses refs/1.png above.
+function legacyCustomerStatementMarkup(statement) {
+  const settings = state.settings || {};
+  const rows = statement.transactions.length ? statement.transactions.map((transaction) => `
+    <tr data-source-type="${escapeHtml(transaction.sourceType)}" data-source-id="${escapeHtml(transaction.sourceId)}">
+      <td class="money-cell"><strong><bdi class="statement-ltr">${formatStatementMoney(transaction.runningBalance)}</bdi></strong></td>
+      <td class="money-cell">${transaction.credit === "0.000" ? "—" : `<bdi class="statement-ltr">${formatStatementMoney(transaction.credit)}</bdi>`}</td>
+      <td class="money-cell">${transaction.debit === "0.000" ? "—" : `<bdi class="statement-ltr">${formatStatementMoney(transaction.debit)}</bdi>`}</td>
+      <td><bdi class="statement-ltr statement-reference">${escapeHtml(transaction.reference)}</bdi></td>
+      <td dir="rtl"><bdi dir="auto">${escapeHtml(transaction.description)}</bdi></td>
+      <td><bdi class="statement-ltr">${escapeHtml(transaction.date)}</bdi></td>
+    </tr>
+  `).join("") : `<tr><td colspan="6" class="compact-empty">لا توجد حركات مالية خلال هذه الفترة.</td></tr>`;
+  return `
+    <section class="statement-paper" dir="rtl" lang="ar">
+      <header class="statement-head">
+        <div class="document-brand">
+          <img src="assets/alnawaa-logo-horizontal.png" alt="${escapeHtml(settings.companyName || "")}">
+          <strong>${escapeHtml(settings.companyName || "")}</strong>
+          ${settings.companySubtitle ? `<p>${escapeHtml(settings.companySubtitle)}</p>` : ""}
+          ${settings.companyDetails ? `<p>${escapeHtml(settings.companyDetails)}</p>` : ""}
+        </div>
+        <div class="statement-title">
+          <h2>كشف حساب العميل</h2>
+          <p><strong>العميل:</strong> ${escapeHtml(statement.customer.name)}</p>
+          <p><strong>الهاتف:</strong> <bdi class="statement-ltr">${escapeHtml(statement.customer.phone || "—")}</bdi></p>
+          <p><strong>فترة كشف الحساب:</strong> <bdi class="statement-period-value">${statement.period.mode === "custom" ? `<bdi class="statement-ltr">${escapeHtml(statement.period.from)}</bdi> إلى <bdi class="statement-ltr">${escapeHtml(statement.period.to)}</bdi>` : escapeHtml(statement.period.label)}</bdi></p>
+          <p><strong>تاريخ الإصدار:</strong> <bdi class="statement-ltr">${escapeHtml(statement.generatedAt.slice(0, 10))}</bdi></p>
+        </div>
+      </header>
+      <div class="statement-opening"><span>الرصيد الافتتاحي</span><strong><bdi class="statement-ltr">${formatStatementMoney(statement.openingBalance)}</bdi></strong></div>
+      <div class="table-wrap statement-table-wrap">
+        <table class="statement-table">
+          <thead><tr><th>الرصيد</th><th>دائن</th><th>مدين</th><th>المرجع</th><th>البيان</th><th>التاريخ</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+      <div class="statement-summary">
+        <div><span>الرصيد الافتتاحي</span><strong><bdi class="statement-ltr">${formatStatementMoney(statement.openingBalance)}</bdi></strong></div>
+        <div><span>إجمالي المدين</span><strong><bdi class="statement-ltr">${formatStatementMoney(statement.totals.debit)}</bdi></strong></div>
+        <div><span>إجمالي الدائن</span><strong><bdi class="statement-ltr">${formatStatementMoney(statement.totals.credit)}</bdi></strong></div>
+        <div class="statement-closing"><span>الرصيد الختامي</span><strong><bdi class="statement-ltr">${formatStatementMoney(statement.totals.closingBalance)}</bdi></strong></div>
+      </div>
+      ${customerStatementFooterMarkup(settings)}
+    </section>
+  `;
+}
+
+async function printCustomerStatement() {
+  if (!selectedCustomerStatement) return toast("حمّل كشف حساب العميل أولاً.");
+  elements.printArea.innerHTML = customerStatementMarkup(selectedCustomerStatement);
+  const cleanup = () => document.body.classList.remove("printing-customer-statement");
+  try {
+    await ensureCairoStatementFonts();
+    await Promise.all([...elements.printArea.querySelectorAll("img")].map((image) => image.decode()));
+    document.body.classList.add("printing-customer-statement");
+    window.addEventListener("afterprint", cleanup, { once: true });
+    window.print();
+  } catch (error) {
+    window.removeEventListener("afterprint", cleanup);
+    cleanup();
+    toast(error.message);
+  }
+}
+
+function customerStatementFooterMarkup(settings) {
+  const phones = [settings.companyPhone, settings.companyPhoneAlt].filter(Boolean).join(" / ");
+  const address = settings.companyAddressArabic || settings.companyAddress || settings.companyDetails || "";
+  return `
+    <footer class="document-footer statement-footer">
+      ${phones ? `<span><span>الهاتف:</span> <bdi class="statement-ltr">${escapeHtml(phones)}</bdi></span>` : ""}
+      ${settings.companyEmail ? `<span><span>البريد الإلكتروني:</span> <bdi class="statement-ltr">${escapeHtml(settings.companyEmail)}</bdi></span>` : ""}
+      ${address ? `<span><span>العنوان:</span> ${escapeHtml(address)}</span>` : ""}
+    </footer>
+  `;
+}
+
+function formatStatementMoney(value) {
+  const currencyCode = state?.settings?.currency || "LYD";
+  const amount = Number(value || 0).toLocaleString("en-US", { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+  return `${amount} ${currencyCode}`;
+}
+
+async function downloadCustomerStatementPdf() {
+  if (!selectedStatementCustomerId || !selectedCustomerStatement) return toast("حمّل كشف حساب العميل أولاً.");
+  // Export the applied preview period, not unapplied edits in the filter form.
+  const statement = selectedCustomerStatement;
+  const periodQuery = statement.period.mode === "custom"
+    ? `?from=${encodeURIComponent(statement.period.from)}&to=${encodeURIComponent(statement.period.to)}` : "";
+  const textScale = statement.presentation?.textScale ?? 1;
+  const query = periodQuery + (textScale === 1 ? "" : `${periodQuery ? "&" : "?"}textScale=${textScale}`);
+  const button = document.getElementById("downloadCustomerStatementPdf");
+  button.disabled = true;
+  try {
+    const response = await fetch(`/api/customers/${encodeURIComponent(statement.customer.id)}/statement.pdf${query}`, { credentials: "same-origin" });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      throw new Error(payload.error || "Could not generate statement PDF");
+    }
+    const blob = await response.blob();
+    const disposition = response.headers.get("content-disposition") || "";
+    const encodedName = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = encodedName ? decodeURIComponent(encodedName) : "customer-statement.pdf";
+    link.click();
+    URL.revokeObjectURL(url);
+    toast("تم تنزيل كشف الحساب بصيغة PDF.");
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function renderDebtSummary(rows) {
@@ -1934,7 +2227,6 @@ function renderCustomers() {
           `${customerSales(customer.id)} invoices | Balance ${formatMoney(balance?.balance || 0)} | Limit ${formatMoney(customer.creditLimit || 0)} | ${t("Medical Rep")}: ${medicalRepName(customer.medicalRepId)}`,
           `<button class="mini-button" type="button" data-edit-customer="${customer.id}">Edit</button>
           <button class="mini-button" type="button" data-open-customer-debt="${customer.id}">Debts</button>
-          <button class="mini-button" type="button" data-print-customer-receipt="${customer.id}">Print Receipt</button>
           <button class="mini-button danger" type="button" data-delete-customer="${customer.id}">Delete</button>`
         );
       }).join("")
@@ -1945,9 +2237,6 @@ function renderCustomers() {
   });
   elements.customerCards.querySelectorAll("[data-open-customer-debt]").forEach((button) => {
     button.addEventListener("click", () => selectDebtCustomer(button.dataset.openCustomerDebt, { openView: true }));
-  });
-  elements.customerCards.querySelectorAll("[data-print-customer-receipt]").forEach((button) => {
-    button.addEventListener("click", () => printCustomerReceipt(button.dataset.printCustomerReceipt));
   });
   elements.customerCards.querySelectorAll("[data-delete-customer]").forEach((button) => {
     button.addEventListener("click", () => deleteCustomer(button.dataset.deleteCustomer));
@@ -2417,7 +2706,7 @@ function renderExpenses() {
           <td>${escapeHtml(expense.method || "")}</td>
           <td>${escapeHtml(expense.paidFromAccountName)}</td>
           <td>${escapeHtml(expense.notes || "")}</td>
-          <td><button class="mini-button danger" type="button" data-delete-expense="${expense.id}">Delete</button></td>
+          <td>${expenseActions(expense)}</td>
         </tr>
       `).join("")
     : emptyTableRow("No general expenses yet.", 7);
@@ -2432,7 +2721,7 @@ function renderExpenses() {
           <td>${escapeHtml(expense.method || "")}</td>
           <td>${escapeHtml(expense.paidFromAccountName)}</td>
           <td>${escapeHtml(expense.notes || "")}</td>
-          <td><button class="mini-button danger" type="button" data-delete-expense="${expense.id}">Delete</button></td>
+          <td>${expenseActions(expense)}</td>
         </tr>
       `).join("")
     : emptyTableRow("No vendor expenses yet.", 8);
@@ -2440,6 +2729,51 @@ function renderExpenses() {
   document.querySelectorAll("[data-delete-expense]").forEach((button) => {
     button.addEventListener("click", () => deleteExpense(button.dataset.deleteExpense));
   });
+  document.querySelectorAll("[data-edit-expense]").forEach((button) => {
+    button.addEventListener("click", () => editExpense(button.dataset.editExpense));
+  });
+}
+
+function canManageExpenseActions() {
+  return state.permissions?.includes("all") || state.permissions?.includes("manageExpenses");
+}
+
+function expenseActions(expense) {
+  if (!canManageExpenseActions()) return "";
+  const salaryLinked = expense.source === "salary" || state.salaryPayments.some(s => s.expenseId === expense.id);
+  return `<div class="table-actions expense-actions">
+    <button class="table-icon-button expense-icon-action" type="button" data-edit-expense="${expense.id}" ${salaryLinked ? 'disabled' : ''} title="${salaryLinked ? 'Correct salary through Payroll' : 'Edit expense'}" aria-label="Edit ${escapeHtml(expense.expenseNumber)}">${iconSvg("pencilLine")}</button>
+    <button class="table-icon-button expense-icon-action danger" type="button" data-delete-expense="${expense.id}" title="Delete expense" aria-label="Delete ${escapeHtml(expense.expenseNumber)}">${iconSvg("trash")}</button>
+  </div>`;
+}
+
+function resetExpenseEdit(vendor) {
+  const prefix = vendor ? "vendorExpense" : "expense";
+  if (vendor) editingVendorExpenseId = null; else editingGeneralExpenseId = null;
+  document.getElementById(`${prefix}Form`).reset();
+  if (vendor) document.getElementById("vendorExpenseVendorId").value = "";
+  document.getElementById(vendor ? "cancelVendorExpenseEdit" : "cancelExpenseEdit").classList.add("hidden");
+  document.querySelector(`#${prefix}Form button[type="submit"]`).textContent = vendor ? "Save vendor expense" : "Save general expense";
+  setDefaultFormValues();
+}
+
+function editExpense(id) {
+  const expense = state.expenses.find(e => e.id === id);
+  if (!expense || !canManageExpenseActions() || expense.source === "salary" || state.salaryPayments.some(s => s.expenseId === id)) return;
+  const vendor = Boolean(expense.vendorId), prefix = vendor ? "vendorExpense" : "expense";
+  if (vendor) editingVendorExpenseId = id; else editingGeneralExpenseId = id;
+  for (const [field, value] of Object.entries({ Date: expense.date, Description: expenseDescription(expense), Amount: expense.amount,
+    Method: expense.method || "Cash", Account: expense.paidFromAccountId, Notes: expense.notes || "" })) {
+    document.getElementById(prefix + field).value = value;
+  }
+  if (vendor) {
+    document.getElementById("vendorExpenseVendorId").value = expense.vendorId;
+    document.getElementById("vendorExpenseVendorSearch").value = vendorName(expense.vendorId);
+  }
+  document.getElementById(vendor ? "cancelVendorExpenseEdit" : "cancelExpenseEdit").classList.remove("hidden");
+  document.querySelector(`#${prefix}Form button[type="submit"]`).textContent = "Save changes";
+  document.getElementById(`${prefix}Form`).scrollIntoView({ behavior: "smooth", block: "center" });
+  document.getElementById(prefix + "Description").focus({ preventScroll: true });
 }
 
 function renderPartners() {
@@ -2688,7 +3022,7 @@ function renderBanking() {
           <td>${formatMoney(withdrawal.amount)}</td>
           <td>${escapeHtml(withdrawal.accountName)}</td>
           <td>${escapeHtml(withdrawal.reason || withdrawal.notes || "")}</td>
-          <td><button class="mini-button danger" type="button" data-delete-withdrawal="${withdrawal.id}">Delete</button></td>
+          <td>${bankingHistoryActions("withdrawal", withdrawal)}</td>
         </tr>
       `).join("")
     : emptyTableRow("No withdrawals yet.", 6);
@@ -2706,7 +3040,7 @@ function renderBanking() {
           <td>${escapeHtml(transfer.fromAccountName)}</td>
           <td>${escapeHtml(transfer.toAccountName)}</td>
           <td>${formatMoney(transfer.amount)}</td>
-          <td><button class="mini-button danger" type="button" data-delete-transfer="${transfer.id}">Delete</button></td>
+          <td>${bankingHistoryActions("transfer", transfer)}</td>
         </tr>
       `).join("")
     : emptyTableRow("No transfers yet.", 6);
@@ -2714,6 +3048,48 @@ function renderBanking() {
   elements.transferTable.querySelectorAll("[data-delete-transfer]").forEach((button) => {
     button.addEventListener("click", () => deleteInternalTransfer(button.dataset.deleteTransfer));
   });
+  for (const kind of ["withdrawal", "transfer"]) {
+    document.querySelectorAll(`[data-edit-${kind}]`).forEach(button => {
+      button.addEventListener("click", () => editBankingRecord(kind, button.dataset[kind === "transfer" ? "editTransfer" : "editWithdrawal"]));
+    });
+  }
+}
+
+function canManageBankingHistory(kind) {
+  return state.permissions?.includes("all") || state.permissions?.includes(kind === "withdrawal" ? "manageAccounting" : "manageBankAccounts");
+}
+
+function bankingHistoryActions(kind, record) {
+  if (!canManageBankingHistory(kind)) return "";
+  const label = escapeHtml(record.transferNumber || record.type || record.id);
+  return `<div class="table-actions banking-history-actions">
+    <button class="table-icon-button banking-history-action" type="button" data-edit-${kind}="${record.id}" title="Edit ${kind}" aria-label="Edit ${label}">${iconSvg("pencilLine")}</button>
+    <button class="table-icon-button banking-history-action danger" type="button" data-delete-${kind}="${record.id}" title="Delete ${kind}" aria-label="Delete ${label}">${iconSvg("trash")}</button>
+  </div>`;
+}
+
+function resetBankingEdit(kind) {
+  if (kind === "withdrawal") editingWithdrawalId = null; else editingTransferId = null;
+  document.getElementById(kind + "Form").reset();
+  document.getElementById(kind === "withdrawal" ? "cancelWithdrawalEdit" : "cancelTransferEdit").classList.add("hidden");
+  document.querySelector(`#${kind}Form button[type="submit"]`).textContent = `Save ${kind}`;
+  setDefaultFormValues();
+}
+
+function editBankingRecord(kind, id) {
+  if (!canManageBankingHistory(kind)) return;
+  const record = (kind === "withdrawal" ? state.withdrawals : state.internalTransfers).find(item => item.id === id);
+  if (!record) return;
+  const fields = kind === "withdrawal"
+    ? { Date: record.date, Amount: record.amount, Account: record.accountId, Type: record.type,
+      By: record.withdrawnBy, Reason: record.reason, Notes: record.notes }
+    : { Date: record.date, From: record.fromAccountId, To: record.toAccountId, Amount: record.amount, Notes: record.notes };
+  for (const [field, value] of Object.entries(fields)) document.getElementById(kind + field).value = value ?? "";
+  if (kind === "withdrawal") editingWithdrawalId = id; else editingTransferId = id;
+  document.getElementById(kind === "withdrawal" ? "cancelWithdrawalEdit" : "cancelTransferEdit").classList.remove("hidden");
+  document.querySelector(`#${kind}Form button[type="submit"]`).textContent = "Save changes";
+  document.getElementById(kind + "Form").scrollIntoView({ behavior: "smooth", block: "center" });
+  document.getElementById(kind + "Amount").focus({ preventScroll: true });
 }
 
 function renderSettings() {
@@ -3227,7 +3603,10 @@ function deleteExpense(id) {
     `/api/expenses/${encodeURIComponent(id)}`,
     `Void expense ${expense.expenseNumber}? This reverses the bank/cashbox transaction.${salaryNote}`,
     "Expense voided and account balance reversed.",
-    undefined,
+    () => {
+      if (editingGeneralExpenseId === id) resetExpenseEdit(false);
+      if (editingVendorExpenseId === id) resetExpenseEdit(true);
+    },
     true
   );
 }
@@ -3251,7 +3630,7 @@ function deleteWithdrawal(id) {
     `/api/withdrawals/${encodeURIComponent(id)}`,
     `Void withdrawal ${withdrawal.type}? This reverses the account movement.`,
     "Withdrawal voided and account balance reversed.",
-    undefined,
+    () => { if (editingWithdrawalId === id) resetBankingEdit("withdrawal"); },
     true
   );
 }
@@ -3273,7 +3652,7 @@ function deleteInternalTransfer(id) {
     `/api/internal-transfers/${encodeURIComponent(id)}`,
     `Void transfer ${transfer.transferNumber}? This reverses both account movements.`,
     "Internal transfer voided and both balances reversed.",
-    undefined,
+    () => { if (editingTransferId === id) resetBankingEdit("transfer"); },
     true
   );
 }
@@ -3355,9 +3734,9 @@ async function saveExpense(event) {
     notes: getValue("expenseNotes"),
   };
   try {
-    await api("/api/expenses", { method: "POST", body: payload });
+    await api(editingGeneralExpenseId ? `/api/expenses/${encodeURIComponent(editingGeneralExpenseId)}` : "/api/expenses", { method: editingGeneralExpenseId ? "PUT" : "POST", body: payload });
     toast("General expense saved.");
-    event.target.reset();
+    resetExpenseEdit(false);
     await reloadData();
     setDefaultFormValues();
   } catch (error) {
@@ -3367,7 +3746,10 @@ async function saveExpense(event) {
 
 async function saveVendorExpense(event) {
   event.preventDefault();
-  const vendorId = syncVendorPickerSelection("vendorExpense");
+  const originalExpense = state.expenses.find(e => e.id === editingVendorExpenseId);
+  const originalVendor = originalExpense ? findVendor(originalExpense.vendorId) : null;
+  const vendorId = originalVendor && getValue("vendorExpenseVendorSearch").trim().toLowerCase() === originalVendor.name.toLowerCase()
+    ? originalVendor.id : syncVendorPickerSelection("vendorExpense");
   if (!vendorId) {
     toast("Choose a saved vendor or add a new vendor.");
     document.getElementById("vendorExpenseVendorSearch").focus();
@@ -3383,10 +3765,9 @@ async function saveVendorExpense(event) {
     notes: getValue("vendorExpenseNotes"),
   };
   try {
-    await api("/api/expenses", { method: "POST", body: payload });
+    await api(editingVendorExpenseId ? `/api/expenses/${encodeURIComponent(editingVendorExpenseId)}` : "/api/expenses", { method: editingVendorExpenseId ? "PUT" : "POST", body: payload });
     toast("Vendor expense saved.");
-    event.target.reset();
-    document.getElementById("vendorExpenseVendorId").value = "";
+    resetExpenseEdit(true);
     await reloadData();
     setDefaultFormValues();
   } catch (error) {
@@ -3424,10 +3805,12 @@ async function saveWithdrawal(event) {
     reason: getValue("withdrawalReason"),
     notes: getValue("withdrawalNotes"),
   };
-  await submitAction(() => api("/api/withdrawals", { method: "POST", body: payload }), "Withdrawal saved.");
-  event.target.reset();
-  await reloadData();
-  setDefaultFormValues();
+  try {
+    await api(editingWithdrawalId ? `/api/withdrawals/${encodeURIComponent(editingWithdrawalId)}` : "/api/withdrawals", { method: editingWithdrawalId ? "PUT" : "POST", body: payload });
+    resetBankingEdit("withdrawal");
+    await reloadData();
+    toast("Withdrawal saved.");
+  } catch (error) { toast(error.message); }
 }
 
 async function saveTransfer(event) {
@@ -3439,10 +3822,12 @@ async function saveTransfer(event) {
     date: getValue("transferDate"),
     notes: getValue("transferNotes"),
   };
-  await submitAction(() => api("/api/internal-transfers", { method: "POST", body: payload }), "Transfer saved.");
-  event.target.reset();
-  await reloadData();
-  setDefaultFormValues();
+  try {
+    await api(editingTransferId ? `/api/internal-transfers/${encodeURIComponent(editingTransferId)}` : "/api/internal-transfers", { method: editingTransferId ? "PUT" : "POST", body: payload });
+    resetBankingEdit("transfer");
+    await reloadData();
+    toast("Transfer saved.");
+  } catch (error) { toast(error.message); }
 }
 
 async function saveBankAccount(event) {
@@ -4401,93 +4786,6 @@ function customerPaymentReceiptMarkup(payment) {
       ${documentFooterMarkup()}
     </section>
   `;
-}
-
-function customerStatementMarkup(customerId) {
-  const customer = state.customers.find((item) => item.id === customerId);
-  if (!customer) return `<div class="empty-state">Customer not found.</div>`;
-  const row = customerDebtRows().find((item) => item.customerId === customer.id) || emptyCustomerDebtRow(customer);
-  const invoices = state.sales
-    .filter((sale) => sale.customerId === customer.id)
-    .sort((a, b) => b.date.localeCompare(a.date));
-  const payments = state.customerPayments
-    .filter((payment) => payment.customerId === customer.id)
-    .sort((a, b) => b.date.localeCompare(a.date));
-  const invoiceRows = invoices.length
-    ? invoices.map((sale) => `
-        <tr>
-          <td>${escapeHtml(sale.invoiceNumber)}</td>
-          <td>${formatDate(sale.date)}</td>
-          <td>${formatDate(saleDueDate(sale))}</td>
-          <td>${formatMoney(sale.total)}</td>
-          <td>${formatMoney(sale.totalPaid || 0)}</td>
-          <td>${formatMoney(sale.remainingBalance || 0)}</td>
-          <td>${escapeHtml(sale.paymentStatus || "")}</td>
-        </tr>
-      `).join("")
-    : emptyTableRow("No invoices for this customer.", 7);
-  const paymentRows = payments.length
-    ? payments.map((payment) => `
-        <tr>
-          <td>${escapeHtml(payment.receiptNumber)}</td>
-          <td>${formatDate(payment.date)}</td>
-          <td>${escapeHtml(payment.invoiceNumber || "")}</td>
-          <td>${formatMoney(payment.amount)}</td>
-          <td>${escapeHtml(payment.method || "")}</td>
-          <td>${escapeHtml(payment.bankAccountName || "")}</td>
-        </tr>
-      `).join("")
-    : emptyTableRow("No payments for this customer.", 6);
-
-  return `
-    <section class="invoice-paper customer-statement-paper">
-      <div class="invoice-head">
-        ${documentBrandMarkup()}
-        <div class="document-title-block">
-          <strong>Customer Statement</strong>
-          <p>${escapeHtml(customer.name)}</p>
-          <p>Printed: ${formatDate(currentDateOnly())}</p>
-        </div>
-      </div>
-      <div>
-        <strong>Customer</strong>
-        <p>${escapeHtml(customer.name)}</p>
-        <p>${escapeHtml(customer.phone || "")} | ${escapeHtml(customer.email || "No email")}</p>
-        <p>${escapeHtml(customer.address || "")}</p>
-      </div>
-      <div class="invoice-summary">
-        <div class="invoice-total">Total debt: ${formatMoney(row.totalDebt)}</div>
-        <div class="invoice-total">Total paid: ${formatMoney(row.totalPaid)}</div>
-        <div class="invoice-total">Outstanding: ${formatMoney(row.balance)}</div>
-        <div class="invoice-total">Credit limit: ${row.creditLimit > 0 ? formatMoney(row.creditLimit) : "No limit"}</div>
-      </div>
-      <h3>Invoices</h3>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>Invoice</th><th>Date</th><th>Due</th><th>Total</th><th>Paid</th><th>Remaining</th><th>Status</th></tr></thead>
-          <tbody>${invoiceRows}</tbody>
-        </table>
-      </div>
-      <h3>Payments</h3>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>Receipt</th><th>Date</th><th>Invoice</th><th>Amount</th><th>Method</th><th>Account</th></tr></thead>
-          <tbody>${paymentRows}</tbody>
-        </table>
-      </div>
-      <div class="signature-grid">
-        <div class="signature-box">Prepared by</div>
-        <div class="signature-box">Customer acknowledgment</div>
-        <div class="signature-box">Stamp</div>
-      </div>
-      ${documentFooterMarkup()}
-    </section>
-  `;
-}
-
-function openCustomerStatement(customerId = selectedDebtCustomerId) {
-  if (!customerId) return toast("Select a customer first.");
-  openDocument("Customer Statement", customerStatementMarkup(customerId));
 }
 
 function printSelectedCustomerStatement() {

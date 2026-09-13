@@ -5,15 +5,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>AlnawaaERP Official</title>
     <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="customer-statement-template.css">
   </head>
   <body>
     <section class="login-screen" id="loginScreen">
-      <div class="login-card">
-        <div class="brand-row">
-          <div class="brand-mark"><img src="assets/alnawaa-mark.png" alt=""></div>
+      <button class="login-icon-action login-theme-toggle" id="loginThemeToggle" type="button" title="Toggle theme" aria-label="Toggle theme"></button>
+      <div class="login-content">
+        <div class="login-brand">
+          <span class="login-logo-frame">
+            <img class="login-logo" src="/assets/login-logo-transparent.png" alt="Alnawaa medical group logo" width="1297" height="1213">
+            <img class="login-logo-tm" src="/assets/login-logo-transparent.png" alt="" aria-hidden="true" width="1297" height="1213">
+          </span>
           <div>
             <h1>AlnawaaERP</h1>
-            <p>alnawaa medical group ERP</p>
+            <p>alnawaa medical group</p>
           </div>
         </div>
         <form id="loginForm" class="login-form">
@@ -23,7 +28,10 @@
           </label>
           <label>
             Password
-            <input id="loginPassword" type="password" autocomplete="current-password" required>
+            <span class="login-password-field">
+              <input id="loginPassword" type="password" autocomplete="current-password" required>
+              <button class="login-icon-action login-password-toggle" id="loginPasswordToggle" type="button" aria-label="Show password" aria-controls="loginPassword" aria-pressed="false"></button>
+            </span>
           </label>
           <button class="button primary" type="submit">Sign in</button>
           <p class="login-error" id="loginError"></p>
@@ -409,6 +417,7 @@
                       <th>Remaining Balance</th>
                       <th>Nearest Due Date</th>
                       <th>Status</th>
+                      <th aria-label="Actions"></th>
                     </tr>
                   </thead>
                   <tbody id="customerDebtTable"></tbody>
@@ -899,6 +908,7 @@
                 <label>Paid from<select id="expenseAccount"></select></label>
                 <label class="full-span">Notes<input id="expenseNotes" placeholder="Expense notes"></label>
                 <button class="button primary full-span" type="submit">Save general expense</button>
+                <button class="button ghost full-span hidden" id="cancelExpenseEdit" type="button">Cancel edit</button>
               </form>
             </section>
 
@@ -934,6 +944,7 @@
                 <label>Paid from<select id="vendorExpenseAccount"></select></label>
                 <label class="full-span">Notes<input id="vendorExpenseNotes" placeholder="Expense notes"></label>
                 <button class="button primary full-span" type="submit">Save vendor expense</button>
+                <button class="button ghost full-span hidden" id="cancelVendorExpenseEdit" type="button">Cancel edit</button>
               </form>
             </section>
           </div>
@@ -1035,6 +1046,7 @@
                 <label>Date<input id="transferDate" type="date" required></label>
                 <label class="full-span">Notes<input id="transferNotes" placeholder="Transfer notes"></label>
                 <button class="button primary full-span" type="submit">Save transfer</button>
+                <button class="button ghost full-span hidden" id="cancelTransferEdit" type="button">Cancel edit</button>
               </form>
             </section>
             <section class="panel">
@@ -1057,6 +1069,7 @@
                 <label>Reason<input id="withdrawalReason" placeholder="Reason"></label>
                 <label class="full-span">Notes<input id="withdrawalNotes" placeholder="Withdrawal notes"></label>
                 <button class="button primary full-span" type="submit">Save withdrawal</button>
+                <button class="button ghost full-span hidden" id="cancelWithdrawalEdit" type="button">Cancel edit</button>
               </form>
             </section>
             <section class="panel">
@@ -1074,7 +1087,7 @@
                 <button class="button primary full-span" type="submit">Add account</button>
               </form>
             </section>
-            <section class="panel">
+            <section class="panel banking-history-panel">
               <div class="panel-header"><h3>Withdrawal History</h3></div>
               <div class="table-wrap">
                 <table>
@@ -1092,7 +1105,7 @@
                 </table>
               </div>
             </section>
-            <section class="panel">
+            <section class="panel banking-history-panel">
               <div class="panel-header"><h3>Transfer History</h3></div>
               <div class="table-wrap">
                 <table>
@@ -1177,6 +1190,34 @@
         <button class="button ghost" id="markInvoicePaid" type="button">Mark paid</button>
         <button class="button primary" id="printCustomerInvoice" type="button">Print Customer Invoice</button>
         <button class="button primary" id="printInternalInvoice" type="button">Print Internal Invoice</button>
+      </div>
+    </dialog>
+
+    <dialog id="customerStatementDialog" class="statement-dialog" dir="rtl" lang="ar" aria-labelledby="customerStatementDialogTitle">
+      <div class="dialog-header">
+        <h3 id="customerStatementDialogTitle">كشف حساب العميل</h3>
+        <button class="icon-button" id="closeCustomerStatementDialog" type="button" aria-label="إغلاق كشف حساب العميل">x</button>
+      </div>
+      <form id="customerStatementFilters" class="statement-filters" dir="rtl">
+        <label>
+          فترة كشف الحساب
+          <select id="customerStatementPeriod">
+            <option value="all">كل الفترات</option>
+            <option value="custom">فترة مخصصة</option>
+          </select>
+        </label>
+        <label class="statement-custom-date hidden">من<input id="customerStatementFrom" type="date" dir="ltr"></label>
+        <label class="statement-custom-date hidden">إلى<input id="customerStatementTo" type="date" dir="ltr"></label>
+        <label class="statement-text-size-control">
+          حجم النص <output id="customerStatementTextSizeValue" for="customerStatementTextSize">100%</output>
+          <input id="customerStatementTextSize" type="range" min="80" max="140" step="5" value="100" dir="ltr" aria-label="حجم النص الديناميكي في كشف الحساب">
+        </label>
+        <button class="button ghost" type="submit">تطبيق</button>
+      </form>
+      <div id="customerStatementPreview" class="statement-preview" aria-live="polite"></div>
+      <div class="dialog-actions">
+        <button class="button ghost" id="downloadCustomerStatementPdf" type="button">تنزيل PDF</button>
+        <button class="button primary" id="printCustomerStatement" type="button">طباعة</button>
       </div>
     </dialog>
 
@@ -1342,6 +1383,7 @@
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <div id="printArea"></div>
 
+    <script src="customer-statement-layout.js" defer></script>
     <script src="app.js" defer></script>
   </body>
 </html>

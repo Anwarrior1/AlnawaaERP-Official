@@ -35,7 +35,6 @@ before(async () => {
       PORT: String(port),
       HOST: "127.0.0.1",
       ALNAWAA_DATA_DIR: dataDir,
-      ALNAWAA_SECURE_COOKIES: "false",
       ALNAWAA_BACKUP_SIGNING_KEY: "0123456789abcdefghijklmnopqrstuvwxyzABCDEF",
       ALNAWAA_SESSION_SIGNING_KEY: "0123456789abcdefghijklmnopqrstuvwxyzABCDEF",
       ALNAWAA_BOOTSTRAP_ADMIN_EMAIL: ADMIN_EMAIL,
@@ -52,6 +51,115 @@ after(async () => {
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
+test("banking edits reconcile existing withdrawal and transfer postings atomically", async () => {
+  const session = await login(ADMIN_EMAIL, ADMIN_PASSWORD);
+  const accounts = [];
+  for (const name of ["Banking Edit A", "Banking Edit B", "Banking Edit C"]) {
+    const created = await request("/api/bank-accounts", { method: "POST", session, body: { name, type: "Bank", openingBalance: 1000 } });
+    assert.equal(created.status, 201);accounts.push(created.payload.account.id);
+  }
+  const read = () => JSON.parse(fs.readFileSync(path.join(dataDir, "database.json")));
+  const balances = () => accounts.map(id => read().bankAccounts.find(a => a.id === id).currentBalance);
+  const password = `Manager!A${crypto.randomUUID().replaceAll("-", "")}`;
+  assert.equal((await request("/api/users", { method: "POST", session, body: { name: "Banking Read Only", email: "banking-read@example.org", role: "Manager", status: "Active", password } })).status, 201);
+  const readOnly = await login("banking-read@example.org", password);
+  const withdrawalBody = { date: "2026-09-13", type: "Other withdrawals", amount: 100, withdrawnBy: "Test", accountId: accounts[0], reason: "Original", notes: "Original" };
+  const withdrawalResponse = await request("/api/withdrawals", { method: "POST", session, body: withdrawalBody });
+  assert.equal(withdrawalResponse.status, 201);
+  const withdrawal = withdrawalResponse.payload.withdrawal, withdrawalUrl = `/api/withdrawals/${withdrawal.id}`;
+  const withdrawalCount = read().withdrawals.length, postingCount = read().accountTransactions.length;
+  assert.deepEqual(balances(), [900, 1000, 1000]);
+  for (const method of ["PUT", "DELETE"]) assert.equal((await request(withdrawalUrl, { method, session: readOnly, body: { ...withdrawalBody, reason: "Forbidden" } })).status, 403);
+  assert.equal((await request(withdrawalUrl, { method: "PUT", session, body: { ...withdrawalBody, amount: 70 } })).status, 200);
+  assert.deepEqual(balances(), [930, 1000, 1000]);
+  const changes = { ...withdrawalBody, date: "2026-09-14", amount: 70, accountId: accounts[1], type: "Cash withdrawals", withdrawnBy: "Edited", reason: "Updated", notes: "Updated" };
+  for (let i=0;i<2;i++) assert.equal((await request(withdrawalUrl, { method: "PUT", session, body: changes })).status, 200);
+  assert.deepEqual(balances(), [1000, 930, 1000]);
+  assert.equal(read().withdrawals.length, withdrawalCount);assert.equal(read().accountTransactions.length, postingCount);
+  assert.equal(read().withdrawals.find(w => w.id === withdrawal.id).accountTransactionId, withdrawal.accountTransactionId);
+  const beforeInvalidWithdrawal = read();
+  assert.equal((await request(withdrawalUrl, { method: "PUT", session, body: { ...changes, amount: -1 } })).status, 400);
+  assert.deepEqual(read(), beforeInvalidWithdrawal);
+  assert.equal((await request(withdrawalUrl, { method: "DELETE", session, body: {} })).status, 400);
+  assert.equal((await request(withdrawalUrl, { method: "DELETE", session, body: { reason: "Regression void" } })).status, 200);
+  assert.deepEqual(balances(), [1000, 1000, 1000]);
+  const transferBody = { fromAccountId: accounts[0], toAccountId: accounts[1], amount: 200, date: "2026-09-13", notes: "Original" };
+  const transferResponse = await request("/api/internal-transfers", { method: "POST", session, body: transferBody });
+  assert.equal(transferResponse.status, 201);
+  const transfer = transferResponse.payload.transfer, url = `/api/internal-transfers/${transfer.id}`;
+  const transferCount = read().internalTransfers.length, transferPostingCount = read().accountTransactions.length;
+  assert.deepEqual(balances(), [800, 1200, 1000]);
+  for (const method of ["PUT", "DELETE"]) assert.equal((await request(url, { method, session: readOnly, body: { ...transferBody, reason: "Forbidden" } })).status, 403);
+  assert.equal((await request(url, { method: "PUT", session, body: { ...transferBody, amount: 150 } })).status, 200);
+  assert.deepEqual(balances(), [850, 1150, 1000]);
+  const transferChanges = { ...transferBody, fromAccountId: accounts[1], toAccountId: accounts[2], amount: 50.125, notes: "Edited", date: "2026-09-14" };
+  for (let i=0;i<2;i++) assert.equal((await request(url, { method: "PUT", session, body: transferChanges })).status, 200);
+  assert.deepEqual(balances(), [1000, 949.875, 1050.125]);
+  assert.equal(read().internalTransfers.length, transferCount);assert.equal(read().accountTransactions.length, transferPostingCount);
+  const updated = read().internalTransfers.find(t => t.id === transfer.id);
+  assert.equal(updated.transferNumber, transfer.transferNumber);assert.equal(updated.outTransactionId, transfer.outTransactionId);assert.equal(updated.inTransactionId, transfer.inTransactionId);
+  const postings = read().accountTransactions.filter(t => t.sourceId === transfer.id && !t.reversed);
+  assert.equal(postings.length, 2);assert.equal(postings.reduce((sum,t)=>sum+t.amount,0),0);
+  for (const invalid of [{ ...transferChanges, toAccountId: accounts[1] }, { ...transferChanges, toAccountId: "acct-missing" }, { ...transferChanges, amount: 0 }]) {
+    const before = read();assert.equal((await request(url, { method: "PUT", session, body: invalid })).status, 400);assert.deepEqual(read(),before);
+  }
+  assert.equal((await request(url, { method: "DELETE", session, body: {} })).status, 400);
+  assert.equal((await request(url, { method: "DELETE", session, body: { reason: "Regression void" } })).status, 200);
+  assert.deepEqual(balances(), [1000, 1000, 1000]);
+});
+
+test("expense edits reconcile the existing posting and retain financial protections", async () => {
+  const session = await login(ADMIN_EMAIL, ADMIN_PASSWORD);
+  const vendor = await request("/api/vendors", { method: "POST", session, body: { name: "Edit Vendor", phone: "0910000001", type: "Other", notes: "" } });
+  assert.equal(vendor.status, 201);
+  const replacementVendor = await request("/api/vendors", { method: "POST", session, body: { name: "Replacement Edit Vendor", phone: "0910000002", type: "Other", notes: "" } });
+  assert.equal(replacementVendor.status, 201);
+  const account = await request("/api/bank-accounts", { method: "POST", session, body: { name: "Edit Bank", type: "Bank", openingBalance: 1000 } });
+  assert.equal(account.status, 201);
+  const managerPassword = `Manager!A${crypto.randomUUID().replaceAll("-", "")}`;
+  assert.equal((await request("/api/users", { method: "POST", session, body: { name: "Expense Read Only", email: "expense-read@example.org", role: "Manager", status: "Active", password: managerPassword } })).status, 201);
+  const readOnly = await login("expense-read@example.org", managerPassword);
+  assert.ok(!(await request("/api/bootstrap", { session: readOnly })).payload.permissions.includes("manageExpenses"));
+  for (const vendorId of ["", vendor.payload.vendor.id]) {
+    const body = { date: "2026-09-13", vendorId, description: "Before edit", amount: 12.5, method: "Cash", accountId: "acct-cashbox", notes: "Original" };
+    const created = await request("/api/expenses", { method: "POST", session, body });
+    assert.equal(created.status, 201);
+    const expense = created.payload.expense;
+    assert.equal((await request(`/api/expenses/${expense.id}`, { method: "PUT", session: readOnly, body })).status, 403);
+    assert.equal((await request(`/api/expenses/${expense.id}`, { method: "DELETE", session: readOnly, body: { reason: "Unauthorized" } })).status, 403);
+    const before = JSON.parse(fs.readFileSync(path.join(dataDir, "database.json")));
+    const changes = { ...body, vendorId: vendorId ? replacementVendor.payload.vendor.id : "", date: "2026-09-14", description: "Edited expense", amount: 25.125, accountId: account.payload.account.id, method: "Bank Transfer", notes: "Updated" };
+    for (let i = 0; i < 2; i++) {
+      const updated = await request(`/api/expenses/${expense.id}`, { method: "PUT", session, body: changes });
+      assert.equal(updated.status, 200);
+      assert.equal(updated.payload.expense.id, expense.id);
+      assert.equal(updated.payload.expense.accountTransactionId, expense.accountTransactionId);
+      assert.equal(updated.payload.expense.expenseNumber, expense.expenseNumber);
+    }
+    const after = JSON.parse(fs.readFileSync(path.join(dataDir, "database.json")));
+    assert.equal(after.expenses.length, before.expenses.length);
+    assert.equal(after.accountTransactions.length, before.accountTransactions.length);
+    const postings = after.accountTransactions.filter(t => t.sourceId === expense.id && !t.reversed);
+    assert.equal(postings.length, 1);
+    assert.equal(postings[0].amount, -25.125);
+    assert.equal(postings[0].accountId, changes.accountId);
+    assert.equal(after.expenses.find(e => e.id === expense.id).vendorId || "", changes.vendorId);
+    assert.equal(after.bankAccounts.find(a => a.id === "acct-cashbox").currentBalance, before.bankAccounts.find(a => a.id === "acct-cashbox").currentBalance + 12.5);
+    const invalid = await request(`/api/expenses/${expense.id}`, { method: "PUT", session, body: { ...changes, amount: -1 } });
+    assert.equal(invalid.status, 400);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dataDir, "database.json"))).expenses.find(e => e.id === expense.id).amount, 25.125);
+    assert.equal((await request(`/api/expenses/${expense.id}`, { method: "DELETE", session, body: {} })).status, 400);
+    assert.equal((await request(`/api/expenses/${expense.id}`, { method: "DELETE", session, body: { reason: "Expense edit regression void" } })).status, 200);
+    const deleted = JSON.parse(fs.readFileSync(path.join(dataDir, "database.json")));
+    assert.equal(deleted.bankAccounts.find(a => a.id === changes.accountId).currentBalance, 1000);
+  }
+  const salary = await request("/api/salaries", { method: "POST", session, body: { employeeName: "Protected Edit Salary", month: "2026-08", baseSalary: 100, deductions: 0, bonuses: 0, advances: 0, netPaidAmount: 100, accountId: "acct-cashbox", notes: "" } });
+  assert.equal(salary.status, 201);
+  const protectedEdit = await request(`/api/expenses/${salary.payload.salary.expenseId}`, { method: "PUT", session, body: { date: "2026-09-13", description: "Invalid payroll edit", amount: 50, accountId: "acct-cashbox" } });
+  assert.equal(protectedEdit.status, 409);
+  assert.equal((await request(`/api/salaries/${salary.payload.salary.id}`, { method: "DELETE", session, body: { reason: "Clean up isolated salary fixture" } })).status, 200);
+});
+
 test("authentication is required and sessions use protected cookie attributes", async () => {
   const anonymous = await request("/api/bootstrap");
   assert.equal(anonymous.status, 401);
@@ -61,6 +169,7 @@ test("authentication is required and sessions use protected cookie attributes", 
   assert.match(admin.setCookie, /HttpOnly/);
   assert.match(admin.setCookie, /SameSite=Strict/);
   assert.match(admin.setCookie, /Priority=High/);
+  assert.doesNotMatch(admin.setCookie, /;\s*Secure(?:;|$)/);
   assert.ok(admin.csrfToken);
 });
 
@@ -159,6 +268,43 @@ test("server recalculates price authority and prevents cross-user invoice access
     body: { amount: 1, date: "2026-09-03", method: "Cash", accountId: "acct-cashbox", notes: "Unauthorized attempt" },
   });
   assert.equal(idor.status, 403);
+
+  const statementIdor = await request(`/api/customers/${customer.payload.customer.id}/statement`, { session: salesB });
+  assert.equal(statementIdor.status, 403);
+
+  const invalidStatementRange = await request(
+    `/api/customers/${customer.payload.customer.id}/statement?from=2026-09-04&to=2026-09-03`,
+    { session: salesA },
+  );
+  assert.equal(invalidStatementRange.status, 400);
+
+  const authorizedStatement = await request(`/api/customers/${customer.payload.customer.id}/statement`, { session: salesA });
+  assert.equal(authorizedStatement.status, 200);
+  assert.equal(authorizedStatement.payload.statement.customer.id, customer.payload.customer.id);
+  assert.equal(authorizedStatement.payload.statement.totals.closingBalance, "10.000");
+  assert.equal(authorizedStatement.payload.statement.presentation.version, "approved-1-v1");
+  const pdfResponse = await fetch(`${baseUrl}/api/customers/${customer.payload.customer.id}/statement.pdf`, {
+    headers: { Cookie: salesA.cookie },
+  });
+  assert.equal(pdfResponse.status, 200);
+  assert.match(pdfResponse.headers.get("content-type"), /application\/pdf/);
+  assert.equal(Buffer.from(await pdfResponse.arrayBuffer()).subarray(0, 5).toString(), "%PDF-");
+  const templateResponse = await fetch(`${baseUrl}/assets/customer-statement-1.png`);
+  assert.equal(templateResponse.headers.get("content-type"), "image/png");
+  assert.deepEqual(Buffer.from(await templateResponse.arrayBuffer()), fs.readFileSync(path.join(ROOT, "refs/1.png")));
+  for (const name of ["statement-regular.ttf", "statement-bold.ttf"]) {
+    const font = await fetch(`${baseUrl}/assets/${name}`);
+    assert.equal(font.status, 200);
+    assert.equal(font.headers.get("content-type"), "font/ttf");
+  }
+  assert.equal((await fetch(`${baseUrl}/assets/missing-statement.png`)).status, 404);
+  for (const fontName of ["cairo-statement-regular.ttf", "cairo-statement-semibold.ttf"]) {
+    const font = await fetch(`${baseUrl}/fonts/${fontName}`);
+    assert.equal(font.status, 200);
+    assert.equal(font.headers.get("content-type"), "font/ttf");
+    assert.deepEqual(Buffer.from(await font.arrayBuffer()), fs.readFileSync(path.join(ROOT, "public/fonts", fontName)));
+  }
+  assert.equal((await fetch(`${baseUrl}/fonts/missing-cairo.ttf`)).status, 404);
 });
 
 test("financial voids require a reason and preserve an immutable snapshot", async () => {
@@ -274,6 +420,19 @@ test("production mode fails closed when required configuration is absent", async
   const result = await runNode(["server.js"], { NODE_ENV: "production", DATABASE_URL: "" });
   assert.notEqual(result.code, 0);
   assert.match(result.stderr + result.stdout, /DATABASE_URL is required/);
+});
+
+test("production mode refuses insecure session cookies", async () => {
+  const result = await runNode(["server.js"], {
+    NODE_ENV: "production",
+    DATABASE_URL: "postgresql://unused:unused@127.0.0.1:1/unused",
+    ALNAWAA_SECURE_COOKIES: "false",
+    ALNAWAA_ENABLE_HSTS: "true",
+    ALNAWAA_BACKUP_SIGNING_KEY: "0123456789abcdefghijklmnopqrstuvwxyzABCDEF",
+    ALNAWAA_SESSION_SIGNING_KEY: "FEDCBAzyxwvutsrqponmlkjihgfedcba9876543210",
+  });
+  assert.notEqual(result.code, 0);
+  assert.match(result.stderr + result.stdout, /Secure cookies are required/);
 });
 
 test("operational error messages redact credentials and bearer tokens", () => {

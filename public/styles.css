@@ -25,6 +25,495 @@
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
+.statement-dialog {
+  width: min(1160px, calc(100vw - 28px));
+  direction: rtl;
+}
+
+.statement-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-soft);
+}
+
+.statement-filters label {
+  min-width: 170px;
+}
+
+.statement-preview {
+  max-height: min(72vh, 880px);
+  overflow: auto;
+  padding: 20px;
+  background: #eef2f3;
+}
+
+.statement-paper {
+  width: 210mm;
+  max-width: 100%;
+  min-height: 297mm;
+  margin: 0 auto;
+  padding: 12mm;
+  direction: rtl;
+  text-align: right;
+  font-family: "Tahoma", "Arial", sans-serif;
+  line-height: 1.5;
+  color: #17202a;
+  background: #ffffff;
+  box-shadow: 0 12px 36px rgba(15, 23, 42, 0.12);
+}
+
+.statement-head {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.8fr) minmax(300px, 1.2fr);
+  gap: 30px;
+  align-items: start;
+  padding-bottom: 18px;
+  border-bottom: 2px solid #0d9488;
+}
+
+.statement-paper .document-brand {
+  align-items: flex-start;
+}
+
+.statement-paper .document-brand img {
+  width: 185px;
+  max-height: 66px;
+  object-fit: contain;
+  object-position: right center;
+}
+
+.statement-paper .document-brand strong {
+  margin-top: 8px;
+  font-size: 1rem;
+}
+
+.statement-paper .document-brand p,
+.statement-title p {
+  margin: 4px 0 0;
+  color: #55606d;
+  font-size: 0.82rem;
+}
+
+.statement-title {
+  text-align: right;
+}
+
+.rtl .statement-title {
+  text-align: right;
+}
+
+.statement-title h2 {
+  margin: 0 0 12px;
+  color: #102a2a;
+  font-size: 1.5rem;
+}
+
+.statement-opening {
+  display: flex;
+  justify-content: space-between;
+  gap: 18px;
+  margin: 20px 0 12px;
+  padding: 12px 14px;
+  border: 1px solid #b8d8d5;
+  border-radius: 8px;
+  background: #eff9f8;
+}
+
+.statement-table-wrap {
+  overflow: visible;
+  border: 1px solid #ced7df;
+  border-radius: 8px;
+}
+
+.statement-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  direction: ltr;
+}
+
+.statement-table th {
+  background: #e6f4f3;
+  color: #123b3a;
+  font-size: 0.76rem;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: center;
+}
+
+.statement-table td {
+  color: #26323e;
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+.statement-paper .statement-table td:nth-child(5) {
+  text-align: right;
+}
+
+/* The document is a white paper in both app themes. */
+body.theme-dark .statement-paper .statement-table,
+body.theme-dark .statement-paper .statement-table tbody,
+body.theme-dark .statement-paper .statement-table tr,
+body.theme-dark .statement-paper .statement-table td {
+  color: #26323e;
+  background: #ffffff;
+}
+
+body.theme-dark .statement-paper .statement-table th {
+  color: #123b3a;
+  background: #e6f4f3;
+}
+
+.statement-table th,
+.statement-table td {
+  padding: 9px 8px;
+  border-bottom: 1px solid #d8e0e6;
+}
+
+.statement-table th:nth-child(1) { width: 18%; }
+.statement-table th:nth-child(2) { width: 14%; }
+.statement-table th:nth-child(3) { width: 16%; }
+.statement-table th:nth-child(4) { width: 15%; }
+.statement-table th:nth-child(5) { width: 24%; }
+.statement-table th:nth-child(6) { width: 13%; }
+
+.statement-table .money-cell {
+  direction: ltr;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.rtl .statement-table .money-cell {
+  text-align: left;
+}
+
+.statement-summary {
+  display: grid;
+  width: min(100%, 390px);
+  margin: 20px 0 20px auto;
+  border: 1px solid #cbd5df;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.rtl .statement-summary {
+  margin-right: 0;
+  margin-left: auto;
+}
+
+.statement-summary > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 9px 12px;
+  border-bottom: 1px solid #d8e0e6;
+}
+
+.statement-summary strong {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.statement-summary > div:last-child {
+  border-bottom: 0;
+}
+
+.statement-summary .statement-closing {
+  background: #e6f4f3;
+  color: #102a2a;
+  font-size: 1rem;
+}
+
+.statement-action .app-icon {
+  width: 18px;
+  height: 18px;
+}
+
+body.theme-dark .statement-preview {
+  background: #0f1a1a;
+}
+
+.statement-paper .statement-ltr {
+  direction: ltr;
+  unicode-bidi: isolate;
+  display: inline-block;
+}
+
+.statement-paper .statement-reference {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.statement-paper .statement-period-value {
+  unicode-bidi: isolate;
+}
+
+.statement-paper .statement-footer {
+  width: auto;
+  margin: 24px -12mm -12mm;
+  padding: 15px 12mm;
+  background: #ef604a;
+}
+
+.statement-paper .statement-footer > span {
+  min-width: 0;
+}
+
+@media (max-width: 720px) {
+  .statement-head {
+    grid-template-columns: 1fr;
+  }
+
+  .statement-title,
+  .rtl .statement-title {
+    text-align: start;
+  }
+
+  .statement-paper {
+    min-width: 780px;
+  }
+}
+
+@page customer-statement {
+  size: A4 portrait;
+  margin: 12mm;
+}
+
+@media print {
+  html:has(body.printing-customer-statement) {
+    width: auto !important;
+    min-width: 0 !important;
+    page: customer-statement;
+  }
+
+  html body.printing-customer-statement {
+    width: auto !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+
+  body.printing-customer-statement #printArea {
+    width: auto !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+
+  body.printing-customer-statement #printArea .statement-paper {
+    page: customer-statement;
+    display: block !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+    color: #17202a !important;
+    background: #ffffff !important;
+    font-size: 9.5pt !important;
+  }
+
+  body.printing-customer-statement #printArea .statement-head {
+    display: grid !important;
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr) !important;
+    width: 100% !important;
+    gap: 8mm !important;
+    padding: 0 0 5mm !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  body.printing-customer-statement #printArea .statement-head > *,
+  body.printing-customer-statement #printArea .document-brand,
+  body.printing-customer-statement #printArea .statement-title {
+    min-width: 0 !important;
+    max-width: 100% !important;
+  }
+
+  body.printing-customer-statement #printArea .document-brand img {
+    width: 52mm !important;
+    max-width: 100% !important;
+    max-height: 19mm !important;
+  }
+
+  body.printing-customer-statement #printArea .statement-title {
+    text-align: right !important;
+  }
+
+  body.printing-customer-statement #printArea .statement-title h2 {
+    margin: 0 0 3mm !important;
+    font-size: 17pt !important;
+  }
+
+  body.printing-customer-statement #printArea .statement-title p,
+  body.printing-customer-statement #printArea .document-brand p {
+    margin: 1mm 0 0 !important;
+    font-size: 8.5pt !important;
+    line-height: 1.35 !important;
+  }
+
+  body.printing-customer-statement #printArea .statement-opening {
+    width: 100% !important;
+    margin: 5mm 0 3mm !important;
+    padding: 3mm 4mm !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  body.printing-customer-statement #printArea .statement-table-wrap {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    overflow: visible !important;
+    border-radius: 0 !important;
+    break-inside: auto !important;
+    page-break-inside: auto !important;
+  }
+
+  body.printing-customer-statement #printArea .statement-table {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    table-layout: fixed !important;
+    border-collapse: collapse !important;
+    direction: ltr !important;
+    break-inside: auto !important;
+    page-break-inside: auto !important;
+  }
+
+  body.printing-customer-statement #printArea .statement-table thead {
+    display: table-header-group !important;
+    break-inside: avoid !important;
+  }
+
+  body.printing-customer-statement #printArea .statement-table tbody {
+    break-inside: auto !important;
+    page-break-inside: auto !important;
+  }
+
+  body.printing-customer-statement #printArea .statement-table tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  body.printing-customer-statement #printArea .statement-table th,
+  body.printing-customer-statement #printArea .statement-table td {
+    min-width: 0 !important;
+    padding: 2.2mm 1.5mm !important;
+    font-size: 8pt !important;
+    line-height: 1.3 !important;
+    overflow-wrap: anywhere !important;
+  }
+
+  body.printing-customer-statement #printArea .statement-table .money-cell {
+    direction: ltr !important;
+    text-align: left !important;
+    white-space: nowrap !important;
+  }
+
+  body.printing-customer-statement #printArea .statement-summary {
+    width: 96mm !important;
+    max-width: 100% !important;
+    margin: 5mm 0 0 auto !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  body.printing-customer-statement #printArea .statement-summary > div {
+    padding: 2.4mm 3mm !important;
+  }
+
+  body.printing-customer-statement #printArea .statement-summary .statement-closing {
+    font-size: 9.5pt !important;
+  }
+
+  body.printing-customer-statement #printArea .statement-footer {
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    align-items: center !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    min-height: 16mm !important;
+    margin: 7mm 0 0 !important;
+    padding: 4mm 6mm !important;
+    gap: 3mm !important;
+    border-radius: 0 !important;
+    background: #ef604a !important;
+    color: #ffffff !important;
+    font-size: 8pt !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  body.printing-customer-statement #printArea .statement-footer > span {
+    min-width: 0 !important;
+    max-width: 100% !important;
+    white-space: normal !important;
+    overflow-wrap: anywhere !important;
+    text-align: center !important;
+  }
+}
+
+@media print {
+  #printArea .statement-paper {
+    width: auto;
+    min-height: 0;
+    margin: 0;
+    padding: 12mm;
+    box-shadow: none;
+    color: #17202a !important;
+    background: #ffffff !important;
+  }
+
+  #printArea .statement-head {
+    break-inside: avoid;
+  }
+
+  #printArea .statement-table-wrap {
+    overflow: visible;
+  }
+
+  #printArea .statement-table {
+    font-size: 8pt;
+  }
+
+  #printArea .statement-table thead {
+    display: table-header-group;
+  }
+
+  #printArea .statement-table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  #printArea .statement-table th,
+  #printArea .statement-table td {
+    padding: 2.2mm 1.6mm;
+  }
+
+  #printArea .statement-opening,
+  #printArea .statement-summary,
+  #printArea .document-footer {
+    break-inside: avoid;
+  }
+}
+
 * {
   box-sizing: border-box;
 }
@@ -53,6 +542,8 @@ button {
 }
 
 .login-screen {
+  color-scheme: light;
+  position: relative;
   min-height: 100vh;
   display: grid;
   place-items: center;
@@ -62,15 +553,136 @@ button {
     linear-gradient(135deg, #fefefe, #eef7f7);
 }
 
-.login-card {
+.login-content {
   width: min(440px, 100%);
   display: grid;
   gap: 22px;
   padding: 28px;
-  border: 1px solid #d9e3ea;
-  border-radius: var(--radius);
-  background: var(--surface);
-  box-shadow: var(--shadow);
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+}
+
+.login-brand {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  text-align: center;
+}
+
+.login-logo-frame {
+  position: relative;
+  display: block;
+  width: 112px;
+  max-width: 100%;
+}
+
+.login-logo {
+  display: block;
+  width: 100%;
+  height: auto;
+  object-fit: contain;
+}
+
+/* Isolate only TM (x 1076–1207, y 152–220 in the 1297×1213 asset).
+   Reuse the identical image bounds: no logo recoloring or layout changes. */
+.login-logo-tm {
+  display: none;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  clip-path: inset(11% 6% 81% 82%);
+  filter: brightness(0) invert(1);
+}
+
+body.theme-dark .login-logo-tm {
+  display: block;
+}
+
+.login-brand h1 {
+  margin: 0;
+  font-size: 1.08rem;
+  line-height: 1.2;
+}
+
+.login-brand p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.83rem;
+}
+
+.login-icon-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+}
+
+.login-icon-action:hover {
+  background: var(--surface-soft);
+}
+
+.login-icon-action:focus-visible,
+#customerDebtTable .statement-action:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+}
+
+.login-theme-toggle {
+  position: absolute;
+  top: 20px;
+  inset-inline-end: 20px;
+}
+
+.login-password-field {
+  position: relative;
+  display: block;
+}
+
+.login-password-field input {
+  width: 100%;
+  padding-inline-end: 48px;
+}
+
+.login-password-toggle {
+  position: absolute;
+  top: 50%;
+  inset-inline-end: 2px;
+  transform: translateY(-50%);
+}
+
+/* Scoped overrides: no changes to other ERP buttons or printing. */
+#customerDebtTable .statement-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  transform: none;
+}
+
+#customerDebtTable .statement-action:hover {
+  background: var(--surface-soft);
+  box-shadow: none;
+}
+
+#loginScreen .button.primary {
+  color: #052b2c;
 }
 
 .brand-row {
@@ -412,12 +1024,12 @@ body.theme-dark {
 }
 
 body.theme-dark .login-screen {
+  color-scheme: dark;
   background:
     radial-gradient(circle at 20% 20%, rgba(9, 178, 172, 0.22), transparent 32%),
     linear-gradient(135deg, #071112, #10191b);
 }
 
-body.theme-dark .login-card,
 body.theme-dark .metric-card,
 body.theme-dark .panel,
 body.theme-dark .entity-card,
@@ -1588,8 +2200,101 @@ body.theme-dark #dashboardView .metric-icon {
   align-items: start;
 }
 
+/* Inventory needs the full content width; other split-layout pages stay unchanged. */
+#inventoryView > .split-layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+#inventoryView .form-panel {
+  position: static;
+}
+
+#inventoryView .table-wrap,
+#inventoryView table {
+  width: 100%;
+}
+
+/* Purchases uses the same full-width stack without affecting other pages. */
+#purchasesView > .split-layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+#purchasesView .form-panel {
+  position: static;
+}
+
+#purchasesView .table-wrap,
+#purchasesView table {
+  width: 100%;
+}
+
 .expenses-history-grid {
   margin-top: 16px;
+}
+
+/* Stack only the histories; the expense entry forms retain their own grid. */
+#expensesView > .expenses-history-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+#expensesView .expense-icon-action {
+  width: 40px;
+  height: 40px;
+  border: 0;
+  background: transparent;
+}
+
+#expensesView .expense-actions {
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+
+#expensesView .expense-icon-action:hover {
+  background: var(--surface-soft);
+}
+
+#expensesView .expense-icon-action:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+#expensesView .expense-icon-action:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Banking forms keep their existing tracks; only histories span all columns. */
+#bankingView .banking-history-panel {
+  grid-column: 1 / -1;
+}
+
+#bankingView .banking-history-actions {
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+
+#bankingView .banking-history-action {
+  width: 40px;
+  height: 40px;
+  border: 0;
+  background: transparent;
+}
+
+#bankingView .banking-history-action:hover {
+  background: var(--surface-soft);
+}
+
+#bankingView .banking-history-action:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+#payrollView > .split-layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+#payrollView .form-panel {
+  position: static;
 }
 
 .report-grid {

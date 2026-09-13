@@ -16,6 +16,53 @@ Then open:
 http://localhost:4280
 ```
 
+Local non-production runs default to an HTTP-compatible session cookie without
+the `Secure` attribute. The cookie remains `HttpOnly` and `SameSite=Strict`.
+Set `ALNAWAA_SECURE_COOKIES=true` only when testing local HTTPS. Production
+continues to require secure cookies and refuses to start if they are disabled.
+
+Customer Account Statements are available from Customer Debts. The Arabic RTL
+preview supports all history or an applied date range, with opening balance,
+chronological debits/credits, running balances, and closing totals. The unchanged
+`refs/1.png` (4419 × 6250) is centered proportionally inside A4 portrait with zero browser
+margins. Preview, Print, and Download PDF use the same image-relative overlay
+geometry and embedded Arabic font family, independent of the app's language/theme.
+The complete approved image repeats every 20 two-line row slots; long notes continue through
+additional slots without truncation or duplicate amounts. Download PDF exports
+the preview's applied date range. Both statement endpoints retain the existing
+customer-debt access controls; all accounting calculations are unchanged.
+
+`npm start`, `npm run build`, and `npm test` prepare/verify byte-identical runtime
+assets in `public/assets/`. Keep `refs/1.png` as the source; deploy `public/`,
+`lib/`, `scripts/`, `server.js`, and production dependencies. The built runtime
+does not need `refs/`: preview/print use `/assets/customer-statement-1.png`
+and Download PDF reads that same public image and the bundled public fonts.
+Restart a running Node server after backend changes so its statement API matches
+the browser code. Missing `/assets/` files return 404 instead of the HTML app.
+
+Customer statement dynamic text uses the supplied Cairo Regular and SemiBold
+fonts only, copied unchanged from `refs/ArbFONTS-Cairo-*.ttf` into `public/fonts/`.
+Preview and Print require both faces to finish loading; Download PDF embeds those
+same files. Totals and emphasized values use SemiBold. The labels/title already
+baked into `1.png` remain unchanged raster artwork, not retyped font overlays.
+Include `public/fonts/` in deployments; no global ERP typography is changed.
+Only customer name, period, generation date, transactions, and final-page totals
+are filled. Phone and opening balance are not displayed because the approved
+form has no such fields. Preview scales the image and SVG together; Print/PDF
+use the identical image-relative model at A4 size. Existing hh.png assets remain
+untouched but are no longer the active statement template.
+The statement-only text-size slider defaults to 100% and accepts 80–140% for
+the current browser session. Slider input is strictly local: it measures the
+loaded Cairo fonts and rebuilds overlays from already-fetched data with ZERO
+statement/PDF API requests. Pending date edits are applied only with Apply.
+Preview, Print and PDF share the pure `public/customer-statement-layout.js`
+presentation algorithm; PDF receives the scale only when Download is clicked.
+They use the
+selected `textScale` and the same measured Cairo layout. Text wraps within fixed
+columns; larger type uses taller row slots (20 at 100%, 14 at 140%). Long names
+use at most two lines with an ellipsis and a full-name hover title. Financial
+rows and long descriptions continue through additional slots without omission.
+
 For production, run the app behind HTTPS and a reverse proxy. Do not expose the development HTTP listener directly to a LAN or the public internet. `NODE_ENV=production` requires PostgreSQL, HSTS, secure cookies, a backup-signing secret, a separate session-signing secret, and loopback-only binding.
 
 ## First administrator / legacy-password rotation

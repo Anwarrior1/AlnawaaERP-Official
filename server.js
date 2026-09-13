@@ -7,6 +7,9 @@ require("dotenv").config();
 
 const { getPrisma } = require("./lib/prisma");
 const { createPostgresStore } = require("./lib/postgres-store");
+const { calculateCustomerStatement } = require("./lib/customer-statement");
+const { renderCustomerStatementPdf, statementFilename } = require("./lib/customer-statement-pdf");
+const { buildCustomerStatementTemplateLayout } = require("./lib/customer-statement-template");
 const { validateReferences, findDuplicateTopLevelIds } = require("./lib/import-validation");
 const {
   MAX_COLLECTION_LENGTH,
@@ -35,7 +38,12 @@ const SAFETY_BACKUP_DIR = process.env.ALNAWAA_BACKUP_DIR ? path.resolve(process.
 const SESSION_COOKIE = "alnawaa_session";
 const CURRENT_SCHEMA_VERSION = 9;
 const SESSION_TTL_MS = boundedEnvironmentNumber("ALNAWAA_SESSION_TTL_MS", 8 * 60 * 60 * 1000, 15 * 60 * 1000, 24 * 60 * 60 * 1000);
-const SECURE_COOKIES = process.env.ALNAWAA_SECURE_COOKIES !== "false";
+// Plain HTTP is expected only for loopback development. Production still
+// defaults to Secure and validateRuntimeConfiguration rejects an explicit
+// attempt to disable it. Local HTTPS can opt back in with "true".
+const SECURE_COOKIES = process.env.ALNAWAA_SECURE_COOKIES === undefined
+  ? IS_PRODUCTION
+  : process.env.ALNAWAA_SECURE_COOKIES !== "false";
 const BACKUP_SIGNING_KEY = process.env.ALNAWAA_BACKUP_SIGNING_KEY || "";
 const CONFIGURED_SESSION_SIGNING_KEY = process.env.ALNAWAA_SESSION_SIGNING_KEY || "";
 const SESSION_SIGNING_KEY = CONFIGURED_SESSION_SIGNING_KEY || crypto.randomBytes(32).toString("hex");
@@ -133,6 +141,7 @@ const mimeTypes = {
   ".json": "application/json; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
+  ".ttf": "font/ttf",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
 };
@@ -353,6 +362,48 @@ async function handleApi(request, response, url) {
   if (url.pathname === "/api/bootstrap" && request.method === "GET") {
     enforceRateLimit(request, sensitiveRateLimiter, "bootstrap");
     sendJson(response, 200, sanitizeDatabase(db, currentUser));
+    return;
+  }
+
+  const customerStatementMatch = url.pathname.match(/^\/api\/customers\/([^/]+)\/statement(\.pdf)?$/);
+  if (customerStatementMatch && request.method === "GET") {
+    enforceRateLimit(request, sensitiveRateLimiter, "customer-statement");
+    requireFeature(currentUser, "customerDebts");
+    const customerId = decodeRecordId(customerStatementMatch[1], "Customer id");
+    const customer = db.customers.find((item) => item.id === customerId);
+    if (!customer) return sendJson(response, 404, { error: "Customer not found" });
+
+    const authorizedSales = scopedOperationalRecords(db.sales, currentUser);
+    if (!hasOrganizationWideRecordAccess(currentUser)
+      && db.sales.some((sale) => sale.customerId === customer.id)
+      && !authorizedSales.some((sale) => sale.customerId === customer.id)) {
+      throwError("You are not authorized to access this customer statement", 403);
+    }
+    const authorizedSaleIds = new Set(authorizedSales.map((sale) => sale.id));
+    const authorizedPayments = db.customerPayments.filter((payment) => authorizedSaleIds.has(payment.saleId));
+    const statement = calculateCustomerStatement({
+      customer,
+      sales: authorizedSales,
+      payments: authorizedPayments,
+      from: url.searchParams.get("from") || "",
+      to: url.searchParams.get("to") || "",
+    });
+
+    if (!customerStatementMatch[2]) {
+      response.setHeader("Cache-Control", "no-store");
+      sendJson(response, 200, { statement: { ...statement, presentation: buildCustomerStatementTemplateLayout(statement, db.settings, undefined, { textScale: url.searchParams.get("textScale") ?? 1 }) } });
+      return;
+    }
+
+    const pdf = await renderCustomerStatementPdf(statement, db.settings, { textScale: url.searchParams.get("textScale") ?? 1 });
+    const filename = statementFilename(statement);
+    response.writeHead(200, {
+      "Content-Type": "application/pdf",
+      "Content-Length": String(pdf.length),
+      "Content-Disposition": `attachment; filename="customer-statement.pdf"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+      "Cache-Control": "no-store",
+    });
+    response.end(pdf);
     return;
   }
 
@@ -979,6 +1030,16 @@ async function handleApi(request, response, url) {
   }
 
   const expenseMatch = url.pathname.match(/^\/api\/expenses\/([^/]+)$/);
+  if (expenseMatch && request.method === "PUT") {
+    requirePermission(currentUser, "manageExpenses");
+    requireFeature(currentUser, "expenses");
+    const body = await readJsonBody(request);
+    assertAllowedKeys(body, ["date", "vendorId", "description", "amount", "method", "accountId", "notes"]);
+    const expense = updateExpense(decodeRecordId(expenseMatch[1], "Expense id"), body, currentUser);
+    await saveDatabase(db);
+    sendJson(response, 200, { expense });
+    return;
+  }
   if (expenseMatch && request.method === "DELETE") {
     requirePermission(currentUser, "manageExpenses");
     requireFeature(currentUser, "expenses");
@@ -1021,6 +1082,16 @@ async function handleApi(request, response, url) {
   }
 
   const withdrawalMatch = url.pathname.match(/^\/api\/withdrawals\/([^/]+)$/);
+  if (withdrawalMatch && request.method === "PUT") {
+    requirePermission(currentUser, "manageAccounting");
+    requireFeature(currentUser, "banking");
+    const body = await readJsonBody(request);
+    assertAllowedKeys(body, ["date", "type", "amount", "withdrawnBy", "accountId", "reason", "notes"]);
+    const withdrawal = updateWithdrawal(decodeRecordId(withdrawalMatch[1], "Withdrawal id"), body, currentUser);
+    await saveDatabase(db);
+    sendJson(response, 200, { withdrawal });
+    return;
+  }
   if (withdrawalMatch && request.method === "DELETE") {
     requirePermission(currentUser, "manageAccounting");
     requireFeature(currentUser, "banking");
@@ -1074,6 +1145,16 @@ async function handleApi(request, response, url) {
   }
 
   const internalTransferMatch = url.pathname.match(/^\/api\/internal-transfers\/([^/]+)$/);
+  if (internalTransferMatch && request.method === "PUT") {
+    requirePermission(currentUser, "manageBankAccounts");
+    requireFeature(currentUser, "banking");
+    const body = await readJsonBody(request);
+    assertAllowedKeys(body, ["fromAccountId", "toAccountId", "amount", "date", "notes"]);
+    const transfer = updateInternalTransfer(decodeRecordId(internalTransferMatch[1], "Transfer id"), body, currentUser);
+    await saveDatabase(db);
+    sendJson(response, 200, { transfer });
+    return;
+  }
   if (internalTransferMatch && request.method === "DELETE") {
     requirePermission(currentUser, "manageBankAccounts");
     requireFeature(currentUser, "banking");
@@ -1148,6 +1229,10 @@ function serveStatic(requestPath, response) {
   }
 
   if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+    if (safePath.startsWith("/assets/") || safePath.startsWith("/fonts/")) {
+      sendJson(response, 404, { error: "Asset not found" });
+      return;
+    }
     const indexPath = path.join(PUBLIC_DIR, "index.html");
     response.writeHead(200, { "Content-Type": mimeTypes[".html"] });
     response.end(fs.readFileSync(indexPath));
@@ -2536,6 +2621,38 @@ function createExpense(body, currentUser, source = "expense") {
   return expense;
 }
 
+function updateExpense(expenseId, body, currentUser) {
+  const expense = db.expenses.find((item) => item.id === expenseId);
+  if (!expense) throwError("Expense not found", 404);
+  if (expense.source === "salary" || db.salaryPayments.some((salary) => salary.expenseId === expense.id)) {
+    throwError("Salary-linked expenses must be corrected through the protected payroll workflow", 409);
+  }
+  const transaction = db.accountTransactions.find((item) => item.id === expense.accountTransactionId);
+  if (!transaction || transaction.reversed || transaction.sourceId !== expense.id || transaction.amount !== -expense.amount
+    || transaction.accountId !== expense.paidFromAccountId) {
+    throwError("Expense posting is inconsistent; reconcile it before editing", 409);
+  }
+  const amount = moneyNumber(body.amount);
+  if (!amount || amount <= 0) throwError("Expense amount must be greater than zero", 400);
+  const account = requireAccount(body.accountId);
+  const vendor = body.vendorId ? requireVendor(body.vendorId, { allowInactive: body.vendorId === expense.vendorId }) : null;
+  if (Boolean(vendor) !== Boolean(expense.vendorId)) throwError("Expense type cannot be changed", 400);
+  const description = cleanText(body.description || "");
+  if (!description) throwError("Expense description is required", 400);
+  const date = normalizeDateOnly(body.date);
+  const before = JSON.stringify({ ...expense, posting: { ...transaction } });
+  Object.assign(expense, { date, description, amount, method: cleanText(body.method || "Cash"),
+    paidFromAccountId: account.id, paidFromAccountName: account.name, notes: cleanText(body.notes || ""),
+    updatedBy: currentUser.id, updatedAt: new Date().toISOString() });
+  if (vendor) expense.vendorId = vendor.id;
+  // Amend the same posting, then derive both old/new account balances from the ledger.
+  Object.assign(transaction, { accountId: account.id, accountName: account.name, date,
+    description: `${expense.expenseNumber} ${description}`, amount: -amount });
+  updateAccountBalances(db);
+  addAudit(currentUser, "expense:update", `${expense.expenseNumber} before=${before} after=${JSON.stringify(expense)}`);
+  return expense;
+}
+
 function deleteExpense(expenseId, currentUser, options = {}) {
   const index = db.expenses.findIndex((item) => item.id === expenseId);
   if (index === -1) throwError("Expense not found", 404);
@@ -2659,6 +2776,35 @@ function createWithdrawal(body, currentUser) {
   return withdrawal;
 }
 
+function updateWithdrawal(withdrawalId, body, currentUser) {
+  const withdrawal = db.withdrawals.find(item => item.id === withdrawalId);
+  if (!withdrawal) throwError("Withdrawal not found", 404);
+  const posting = requireBankingPosting(withdrawal.accountTransactionId, withdrawal.id, "withdrawal", withdrawal.accountId, -withdrawal.amount);
+  const amount = moneyNumber(body.amount);
+  if (!amount || amount <= 0) throwError("Withdrawal amount must be greater than zero", 400);
+  const account = requireAccount(body.accountId);
+  const values = { date: normalizeDateOnly(body.date), amount, accountId: account.id, accountName: account.name,
+    type: cleanText(body.type || "Other withdrawals"), withdrawnBy: cleanText(body.withdrawnBy || currentUser.name),
+    reason: cleanText(body.reason || ""), notes: cleanText(body.notes || "") };
+  const before = JSON.stringify({ ...withdrawal, posting: { ...posting } });
+  Object.assign(withdrawal, values);
+  Object.assign(posting, { date: values.date, accountId: account.id, accountName: account.name,
+    amount: -amount, description: `${values.type} ${values.withdrawnBy}` });
+  updateAccountBalances(db);
+  addAudit(currentUser, "withdrawal:update", `before=${before} after=${JSON.stringify({ ...withdrawal, posting })}`);
+  return withdrawal;
+}
+
+function requireBankingPosting(id, sourceId, source, accountId, amount) {
+  const posting = db.accountTransactions.find(item => item.id === id);
+  if (!posting || posting.reversed || posting.sourceId !== sourceId || posting.source !== source
+    || posting.accountId !== accountId || posting.amount !== amount
+    || posting.type !== (amount < 0 ? "withdrawal" : "deposit")) {
+    throwError("Banking posting is inconsistent; reconcile it before editing", 409);
+  }
+  return posting;
+}
+
 function deleteWithdrawal(withdrawalId, currentUser, reason = "Administrative void") {
   const index = db.withdrawals.findIndex((item) => item.id === withdrawalId);
   if (index === -1) throwError("Withdrawal not found", 404);
@@ -2774,6 +2920,30 @@ function createInternalTransfer(body, currentUser) {
   });
   db.internalTransfers.push(transfer);
   addAudit(currentUser, "transfer:create", `${from.name} -> ${to.name}`);
+  return transfer;
+}
+
+function updateInternalTransfer(transferId, body, currentUser) {
+  const transfer = db.internalTransfers.find(item => item.id === transferId);
+  if (!transfer) throwError("Internal transfer not found", 404);
+  const out = requireBankingPosting(transfer.outTransactionId, transfer.id, "internal_transfer", transfer.fromAccountId, -transfer.amount);
+  const incoming = requireBankingPosting(transfer.inTransactionId, transfer.id, "internal_transfer", transfer.toAccountId, transfer.amount);
+  const from = requireAccount(body.fromAccountId), to = requireAccount(body.toAccountId);
+  if (from.id === to.id) throwError("Transfer accounts must be different", 400);
+  const amount = moneyNumber(body.amount);
+  if (!amount || amount <= 0) throwError("Transfer amount must be greater than zero", 400);
+  const date = normalizeDateOnly(body.date), notes = cleanText(body.notes || "");
+  const before = JSON.stringify({ ...transfer, postings: [{ ...out }, { ...incoming }] });
+  // All validation is complete before either side changes. The existing mutation
+  // queue, rollback snapshot and storage transaction commit both sides together.
+  Object.assign(transfer, { date, notes, amount, fromAccountId: from.id, fromAccountName: from.name,
+    toAccountId: to.id, toAccountName: to.name });
+  Object.assign(out, { date, accountId: from.id, accountName: from.name, amount: -amount,
+    description: `${transfer.transferNumber} to ${to.name}` });
+  Object.assign(incoming, { date, accountId: to.id, accountName: to.name, amount,
+    description: `${transfer.transferNumber} from ${from.name}` });
+  updateAccountBalances(db);
+  addAudit(currentUser, "transfer:update", `before=${before} after=${JSON.stringify({ ...transfer, postings: [out, incoming] })}`);
   return transfer;
 }
 

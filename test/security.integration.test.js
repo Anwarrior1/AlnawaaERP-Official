@@ -448,16 +448,13 @@ test("durable idempotency permits only one concurrent financial request key", as
   const prisma = {
     idempotencyKey: {
       async deleteMany() {},
-      async create({ data }) {
+      async createMany({ data: [data], skipDuplicates }) {
+        assert.equal(skipDuplicates, true);
         const compound = `${data.userId}:${data.method}:${data.path}:${data.key}`;
-        if (rows.has(compound)) {
-          const error = new Error("Unique constraint");
-          error.code = "P2002";
-          throw error;
-        }
+        if (rows.has(compound)) return { count: 0 };
         const row = { id: `idem-${rows.size + 1}`, status: "processing", ...data };
         rows.set(compound, row);
-        return row;
+        return { count: 1 };
       },
       async findUnique({ where }) {
         const key = where.userId_method_path_key;
@@ -697,16 +694,13 @@ function transactionClientFor(state, noOpModel, options = {}) {
       }
       if (name === "idempotencyKey") {
         return {
-          async create({ data }) {
+          async createMany({ data: [data], skipDuplicates }) {
+            assert.equal(skipDuplicates, true);
             const key = compound(data);
-            if (state.idempotency.has(key)) {
-              const error = new Error("Unique constraint");
-              error.code = "P2002";
-              throw error;
-            }
+            if (state.idempotency.has(key)) return { count: 0 };
             const row = { id: `idem-${state.idempotency.size + 1}`, status: "processing", ...data };
             state.idempotency.set(key, row);
-            return row;
+            return { count: 1 };
           },
           async findUnique({ where }) {
             return state.idempotency.get(compound(where.userId_method_path_key)) || null;

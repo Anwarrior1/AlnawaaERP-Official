@@ -874,10 +874,27 @@ async function api(path, options = {}) {
 
   let response;
   let payload;
+  const mutationUserId = currentUser?.id;
   try {
     response = await fetch(path, request);
     const contentType = response.headers.get("content-type") || "";
     payload = contentType.includes("application/json") ? await response.json() : await response.text();
+    if (response.status === 403 && payload?.code === "CSRF_TOKEN_INVALID" && mutationUserId) {
+      // The cookie may have rotated in another tab, or a deployment may have
+      // changed the session signing key. A CSRF rejection happens before any
+      // write. Refresh once, verifying the account before retrying the exact
+      // request with its original idempotency key and confirmed void reason.
+      const session = await api("/api/me", { silentAuth: true });
+      if (session.user?.id !== mutationUserId || currentUser?.id !== mutationUserId || !session.csrfToken) {
+        showLogin();
+        throw new Error("Your session changed. Sign in again before retrying this action.");
+      }
+      csrfToken = session.csrfToken;
+      headers["X-CSRF-Token"] = csrfToken;
+      response = await fetch(path, request);
+      const retryContentType = response.headers.get("content-type") || "";
+      payload = retryContentType.includes("application/json") ? await response.json() : await response.text();
+    }
   } catch (error) {
     // Retain the key for a network retry: PostgreSQL can safely recognize it.
     throw error;

@@ -1,0 +1,90 @@
+
+> alnawaa-erp-official@1.0.0 pretest
+> npm run statement:assets
+
+
+> alnawaa-erp-official@1.0.0 statement:assets
+> node scripts/prepare-statement-assets.js
+
+Statement public assets verified (unchanged image and Arabic fonts).
+
+> alnawaa-erp-official@1.0.0 test
+> node --test test/*.test.js
+
+✔ banking history icons use existing per-action permissions and accessible labels (2.81475ms)
+✔ banking histories span existing tracks without rearranging forms (3.640375ms)
+✔ payroll stacks sections and retains responsive salary form and columns (0.967334ms)
+✔ every customer card retains Edit, Debts and Delete without Print Receipt (3.598291ms)
+✔ shared external receipt printing still copies the receipt and invokes Print (0.9675ms)
+✔ public approved template is an unchanged copy of refs/1.png (1.825334ms)
+✔ statement Cairo runtime fonts preserve both provided source files (0.578666ms)
+✔ built runtime renders the template PDF without any refs directory (771.583041ms)
+✔ bidi layout retains whole Arabic shaping runs and isolates Latin dates and phones (54.540708ms)
+✔ PDF pagination does not generate blank page-number pages (800.625625ms)
+✔ oversized payment notes paginate instead of failing or clipping to a 50pt row (509.305167ms)
+✔ Arabic markup preserves source links, isolated dates, and escaped customer fields (60.099709ms)
+✔ printing waits for assets and retains print mode until afterprint (38.983458ms)
+✔ statement fonts fail explicitly rather than silently falling back (11.722167ms)
+✔ 1.png is centered proportionally on A4 and every overlay stays inside it (126.753583ms)
+✔ approved form contains only supported fields and final totals, without changing calculations (87.478958ms)
+✔ PDF download uses the preview's applied dates rather than pending filter edits (3.453833ms)
+✔ text scale is bounded and does not change image geometry, accounting, or per-field font sizes (1213.995708ms)
+✔ repeated slider input is synchronous local rendering with zero network requests (298.096833ms)
+✔ same-query loads are coalesced and slider during loading never requests data (3.07025ms)
+✔ PDF sends the rendered scale rather than a pending slider setting (2.270667ms)
+✔ statement with invoices only records debits and reconciles closing balance (7.107917ms)
+✔ partial payment is a credit and reduces the invoice running balance (201.159458ms)
+✔ multiple invoices and payments are ordered chronologically with invoices before same-day payments (0.633584ms)
+✔ custom date range computes opening balance immediately before From (1.512708ms)
+✔ money calculations retain the ERP three-decimal precision without cumulative float drift (3.071708ms)
+✔ payment rows retain source ids and cannot duplicate unrelated or orphan payment records (6.2545ms)
+✔ empty statement returns zero opening, totals, and closing balance (4.310458ms)
+✔ invalid or incomplete statement ranges are rejected (9.31275ms)
+✔ PDF renderer creates an A4 document from the same statement data with a safe filename (354.003791ms)
+✔ expense actions use accessible icons and existing permissions (4.64125ms)
+✔ expense histories stack full-width while entry forms and columns stay intact (3.33325ms)
+✔ inventory stacks full-width panels without changing form, filters or columns (4.245334ms)
+✔ public login logo is byte-identical to the supplied Logo.jpg (4.673542ms)
+✔ login uses the new stacked logo and retains the existing ERP sidebar logo (38.482333ms)
+✔ login runtime PNG has real transparency and no opaque white canvas (477.189ms)
+✔ only the isolated TM overlay follows the existing dark theme (2.956083ms)
+✔ login theme action reuses the ERP theme and persisted preference (5.87ms)
+✔ purchases stacks full-width panels and preserves form and history columns (5.485833ms)
+✔ banking edits reconcile existing withdrawal and transfer postings atomically (1386.94475ms)
+✔ expense edits reconcile the existing posting and retain financial protections (544.744875ms)
+✔ authentication is required and sessions use protected cookie attributes (139.173708ms)
+✔ server recalculates price authority and prevents cross-user invoice access (780.143791ms)
+✔ financial voids require a reason and preserve an immutable snapshot (32.668292ms)
+✔ salary payments reject client net-amount tampering and debit the server-calculated amount (13.985375ms)
+✔ an invalid backup is rejected before it can change operational data (189.820708ms)
+✔ password change revokes the previous session (272.538ms)
+✔ production mode fails closed when required configuration is absent (162.6385ms)
+✔ production mode refuses insecure session cookies (155.096792ms)
+✔ operational error messages redact credentials and bearer tokens (0.545ms)
+✔ durable idempotency permits only one concurrent financial request key (1.125833ms)
+✔ atomic idempotency completes with the financial mutation and replays without a second write (5.007542ms)
+✔ a failed idempotent financial write leaves no reservation or partial state and can retry (1.4095ms)
+✔ unresolved idempotency records fail closed and password/session changes roll back together (2.191583ms)
+✔ migration validation detects same-count financial value corruption (18.56425ms)
+✔ a failed targeted persistence transaction does not commit a partial revision (0.803584ms)
+✔ bodyless user DELETE persists, revokes sessions, replays once, and preserves security (2182.369042ms)
+✔ invalid JSON and missing required bodies fail before persistence; empty and JSON bodies have distinct identities (29.801334ms)
+✔ invoice edit reconciles stock/debt once; paid or delivered edits remain forbidden (259.275791ms)
+✔ invoice void accepts CSRF/reason, restores sold and bonus stock, reverses money/receipts exactly once on concurrent and later retries (236.371667ms)
+✔ bodyless partner/customer/supplier/vendor/inventory/bank deletes and customer updates replay safely (501.180958ms)
+✔ bodyless invoice bonus DELETE restores only that line exactly once (73.300542ms)
+✔ two ERP workers apply the same invoice/payment key once and safely replay after contention (349.871208ms)
+✔ deleting a user with linked invoices retains stock, financial records and audit history under existing SetNull rules (127.643958ms)
+✔ POST/PATCH/PUT/DELETE regression across banking, withdrawals, payroll, expenses, purchases, supplier payments, and inventory (473.38025ms)
+✔ durable transaction replays a completed request without aborting on a unique violation (34.862917ms)
+✔ browser refreshes stale CSRF for the same user without changing the mutation body or idempotency key (2.060666ms)
+✔ CSRF recovery stops on an account change, a second token rejection, an origin rejection or an expired session (2.560875ms)
+✔ zero-byte legacy replay stays compatible while new empty-body hashes reject explicit JSON objects (0.337583ms)
+ℹ tests 69
+ℹ suites 0
+ℹ pass 69
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 6853.655959

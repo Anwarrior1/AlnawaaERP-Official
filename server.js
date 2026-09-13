@@ -168,7 +168,7 @@ const server = http.createServer((request, response) => {
     handleRequest(request, response).catch((error) => {
       if (error.retryAfterSeconds) response.setHeader("Retry-After", String(error.retryAfterSeconds));
       if (error.statusCode) {
-        sendJson(response, error.statusCode, { error: error.message });
+        sendJson(response, error.statusCode, { error: error.message, ...(error.code === "CSRF_TOKEN_INVALID" ? { code: error.code } : {}) });
         return;
       }
       logError("request_failed", error, { method: request.method, path: request.url });
@@ -355,6 +355,20 @@ async function handleApi(request, response, url) {
       path: url.pathname,
       key,
     };
+    // Parse once before routing, including legitimate bodyless writes. Keep the
+    // tighter limits used by void/restore routes when sharing the parser promise.
+    const maxBytes = url.pathname === "/api/import" ? MAX_IMPORT_BODY_BYTES
+      : request.method === "DELETE" || url.pathname === "/api/reset" ? 32_768
+      : MAX_REQUEST_BODY_BYTES;
+    await readJsonBody(request, { maxBytes });
+    requestContext.idempotency.requestHash = canonicalRequestBodyHash(request);
+    // This is read-only. Reservation/completion still occur together with the
+    // mutation in the serializable transaction. Routes reauthorize any replay.
+    requestContext.replay = await activeStorage.findIdempotency({
+      ...requestContext.idempotency,
+      legacyEmptyBodyHash: request.__alnawaaBodyBytes === 0
+        ? crypto.createHash("sha256").update("{}").digest("hex") : undefined,
+    });
   }
 
   try {
@@ -430,6 +444,7 @@ async function handleApi(request, response, url) {
     const body = await readJsonBody(request, { maxBytes: MAX_IMPORT_BODY_BYTES });
     assertAllowedKeys(body, ["backup", "confirmation", "currentPassword"]);
     requireDestructiveRestoreAuthorization(body, currentUser, "RESTORE");
+    replayIdempotentRequest(currentUser);
     const verifiedBackup = verifySignedBackup(body.backup, BACKUP_SIGNING_KEY);
     const restored = importedDatabase(verifiedBackup, db, currentUser);
     createSafetyBackup("before-import", db);
@@ -450,6 +465,7 @@ async function handleApi(request, response, url) {
     const body = await readJsonBody(request, { maxBytes: 32_768 });
     assertAllowedKeys(body, ["confirmation", "currentPassword"]);
     requireDestructiveRestoreAuthorization(body, currentUser, "RESET");
+    replayIdempotentRequest(currentUser);
     createSafetyBackup("before-reset", db);
     const resetDatabase = emptyDatabaseForReset(currentUser);
     addAuditTo(resetDatabase, currentUser, "system:reset", "Empty system reset after safety backup");
@@ -466,6 +482,7 @@ async function handleApi(request, response, url) {
     requirePermission(currentUser, "inventory");
     requireFeature(currentUser, "inventory");
     requirePermission(currentUser, "managePricing");
+    replayIdempotentRequest(currentUser);
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["name", "sku", "category", "batch", "productionDate", "supplierId", "location", "stock", "reorderLevel", "cost", "price", "expiry"]);
     const medicine = normalizeMedicine(body);
@@ -480,6 +497,7 @@ async function handleApi(request, response, url) {
   if (medicineMatch && request.method === "PUT") {
     requirePermission(currentUser, "inventory");
     requireFeature(currentUser, "inventory");
+    replayIdempotentRequest(currentUser);
     const existing = db.medicines.find((item) => item.id === decodeRecordId(medicineMatch[1], "Medicine id"));
     if (!existing) return sendJson(response, 404, { error: "Medicine not found" });
     const body = await readJsonBody(request);
@@ -497,6 +515,7 @@ async function handleApi(request, response, url) {
   if (medicineMatch && request.method === "DELETE") {
     requirePermission(currentUser, "inventory");
     requireFeature(currentUser, "inventory");
+    replayIdempotentRequest(currentUser);
     const medicine = deleteMedicine(decodeRecordId(medicineMatch[1], "Medicine id"), currentUser);
     await saveDatabase(db);
     sendJson(response, 200, { medicine });
@@ -506,6 +525,7 @@ async function handleApi(request, response, url) {
   if (url.pathname === "/api/suppliers" && request.method === "POST") {
     requirePermission(currentUser, "partners");
     requireFeature(currentUser, "suppliers");
+    replayIdempotentRequest(currentUser);
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["name", "phone", "email", "address", "type"]);
     const supplier = normalizePartner(body, "supplier");
@@ -520,6 +540,7 @@ async function handleApi(request, response, url) {
   if (supplierMatch && request.method === "DELETE") {
     requirePermission(currentUser, "partners");
     requireFeature(currentUser, "suppliers");
+    replayIdempotentRequest(currentUser);
     const supplier = deleteSupplier(decodeRecordId(supplierMatch[1], "Supplier id"), currentUser);
     await saveDatabase(db);
     sendJson(response, 200, { supplier });
@@ -529,6 +550,7 @@ async function handleApi(request, response, url) {
   if (url.pathname === "/api/customers" && request.method === "POST") {
     requireAnyPermission(currentUser, ["partners", "manageCustomers"]);
     requireFeature(currentUser, "customers");
+    replayIdempotentRequest(currentUser);
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["name", "phone", "email", "address", "type", "creditLimit", "medicalRepId"]);
     requireCustomerCreditAuthority(currentUser, null, body);
@@ -544,6 +566,7 @@ async function handleApi(request, response, url) {
   if (customerMatch && request.method === "PUT") {
     requireAnyPermission(currentUser, ["partners", "manageCustomers"]);
     requireFeature(currentUser, "customers");
+    replayIdempotentRequest(currentUser);
     const customer = db.customers.find((item) => item.id === decodeRecordId(customerMatch[1], "Customer id"));
     if (!customer) return sendJson(response, 404, { error: "Customer not found" });
     const body = await readJsonBody(request);
@@ -563,6 +586,7 @@ async function handleApi(request, response, url) {
   if (customerMatch && request.method === "DELETE") {
     requireAnyPermission(currentUser, ["partners", "manageCustomers"]);
     requireFeature(currentUser, "customers");
+    replayIdempotentRequest(currentUser);
     const customer = deleteCustomer(decodeRecordId(customerMatch[1], "Customer id"), currentUser);
     await saveDatabase(db);
     sendJson(response, 200, { customer });
@@ -579,6 +603,7 @@ async function handleApi(request, response, url) {
   if (url.pathname === "/api/medical-reps" && request.method === "POST") {
     requirePermission(currentUser, "partners");
     requireFeature(currentUser, "medicalReps");
+    replayIdempotentRequest(currentUser);
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["name", "phone", "territory", "customerIds"]);
     const customerIds = validatedMedicalRepCustomerIds(body.customerIds || []);
@@ -595,6 +620,7 @@ async function handleApi(request, response, url) {
   if (medicalRepCustomerMatch && request.method === "POST") {
     requirePermission(currentUser, "partners");
     requireFeature(currentUser, "medicalReps");
+    replayIdempotentRequest(currentUser);
     const medicalRep = requireMedicalRep(decodeRecordId(medicalRepCustomerMatch[1], "Medical rep id"));
     const customer = requireCustomer(decodeRecordId(medicalRepCustomerMatch[2], "Customer id"));
     customer.medicalRepId = medicalRep.id;
@@ -607,6 +633,7 @@ async function handleApi(request, response, url) {
   if (medicalRepCustomerMatch && request.method === "DELETE") {
     requirePermission(currentUser, "partners");
     requireFeature(currentUser, "medicalReps");
+    replayIdempotentRequest(currentUser);
     const medicalRep = requireMedicalRep(decodeRecordId(medicalRepCustomerMatch[1], "Medical rep id"));
     const customer = requireCustomer(decodeRecordId(medicalRepCustomerMatch[2], "Customer id"));
     if (customer.medicalRepId === medicalRep.id) customer.medicalRepId = "";
@@ -620,6 +647,7 @@ async function handleApi(request, response, url) {
   if (medicalRepMatch && request.method === "PUT") {
     requirePermission(currentUser, "partners");
     requireFeature(currentUser, "medicalReps");
+    replayIdempotentRequest(currentUser);
     const medicalRep = requireMedicalRep(decodeRecordId(medicalRepMatch[1], "Medical rep id"));
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["name", "phone", "territory", "customerIds"]);
@@ -635,6 +663,7 @@ async function handleApi(request, response, url) {
   if (medicalRepMatch && request.method === "DELETE") {
     requirePermission(currentUser, "partners");
     requireFeature(currentUser, "medicalReps");
+    replayIdempotentRequest(currentUser);
     const medicalRep = deleteMedicalRep(decodeRecordId(medicalRepMatch[1], "Medical rep id"), currentUser);
     await saveDatabase(db);
     sendJson(response, 200, { medicalRep });
@@ -654,6 +683,7 @@ async function handleApi(request, response, url) {
   if (url.pathname === "/api/partners" && request.method === "POST") {
     requirePermission(currentUser, "partners");
     requireFeature(currentUser, "partners");
+    replayIdempotentRequest(currentUser);
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["name"]);
     const partner = normalizeProfitPartner(body);
@@ -681,6 +711,7 @@ async function handleApi(request, response, url) {
   if (profitPartnerMatch && request.method === "PUT") {
     requirePermission(currentUser, "partners");
     requireFeature(currentUser, "partners");
+    replayIdempotentRequest(currentUser);
     const partner = db.partners.find((item) => item.id === decodeRecordId(profitPartnerMatch[1], "Partner id"));
     if (!partner) return sendJson(response, 404, { error: "Partner not found" });
     const body = await readJsonBody(request);
@@ -697,6 +728,7 @@ async function handleApi(request, response, url) {
   if (profitPartnerMatch && request.method === "DELETE") {
     requirePermission(currentUser, "partners");
     requireFeature(currentUser, "partners");
+    replayIdempotentRequest(currentUser);
     const result = deleteProfitPartner(decodeRecordId(profitPartnerMatch[1], "Partner id"), currentUser);
     await saveDatabase(db);
     sendJson(response, 200, result);
@@ -707,6 +739,7 @@ async function handleApi(request, response, url) {
   if (partnerProductLinksMatch && request.method === "POST") {
     requirePermission(currentUser, "partners");
     requireFeature(currentUser, "partners");
+    replayIdempotentRequest(currentUser);
     const partner = db.partners.find((item) => item.id === decodeRecordId(partnerProductLinksMatch[1], "Partner id"));
     if (!partner) return sendJson(response, 404, { error: "Partner not found" });
     const body = await readJsonBody(request);
@@ -723,6 +756,7 @@ async function handleApi(request, response, url) {
   if (partnerProductLinkMatch && request.method === "PUT") {
     requirePermission(currentUser, "partners");
     requireFeature(currentUser, "partners");
+    replayIdempotentRequest(currentUser);
     const partner = db.partners.find((item) => item.id === decodeRecordId(partnerProductLinkMatch[1], "Partner id"));
     if (!partner) return sendJson(response, 404, { error: "Partner not found" });
     const link = db.partnerProductLinks.find((item) => item.id === decodeRecordId(partnerProductLinkMatch[2], "Product link id") && item.partnerId === partner.id);
@@ -739,6 +773,7 @@ async function handleApi(request, response, url) {
   if (partnerProductLinkMatch && request.method === "DELETE") {
     requirePermission(currentUser, "partners");
     requireFeature(currentUser, "partners");
+    replayIdempotentRequest(currentUser);
     const partner = db.partners.find((item) => item.id === decodeRecordId(partnerProductLinkMatch[1], "Partner id"));
     if (!partner) return sendJson(response, 404, { error: "Partner not found" });
     const index = db.partnerProductLinks.findIndex((item) => item.id === decodeRecordId(partnerProductLinkMatch[2], "Product link id") && item.partnerId === partner.id);
@@ -753,6 +788,7 @@ async function handleApi(request, response, url) {
   if (url.pathname === "/api/vendors" && request.method === "POST") {
     requirePermission(currentUser, "manageExpenses");
     requireAnyFeature(currentUser, ["vendors", "expenses"]);
+    replayIdempotentRequest(currentUser);
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["name", "phone", "type", "notes"]);
     const vendor = normalizeVendor(body);
@@ -768,6 +804,7 @@ async function handleApi(request, response, url) {
   if (vendorMatch && request.method === "PUT") {
     requirePermission(currentUser, "manageExpenses");
     requireAnyFeature(currentUser, ["vendors", "expenses"]);
+    replayIdempotentRequest(currentUser);
     const vendor = db.vendors.find((item) => item.id === decodeRecordId(vendorMatch[1], "Vendor id"));
     if (!vendor) return sendJson(response, 404, { error: "Vendor not found" });
     const body = await readJsonBody(request);
@@ -784,6 +821,7 @@ async function handleApi(request, response, url) {
   if (vendorMatch && request.method === "DELETE") {
     requirePermission(currentUser, "manageExpenses");
     requireAnyFeature(currentUser, ["vendors", "expenses"]);
+    replayIdempotentRequest(currentUser);
     const result = deleteVendor(decodeRecordId(vendorMatch[1], "Vendor id"), currentUser);
     await saveDatabase(db);
     sendJson(response, 200, result);
@@ -793,6 +831,7 @@ async function handleApi(request, response, url) {
   if (url.pathname === "/api/users" && request.method === "POST") {
     requirePermission(currentUser, "all");
     requireFeature(currentUser, "users");
+    replayIdempotentRequest(currentUser);
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["name", "email", "role", "status", "password"]);
     if (!body.name || !body.email || !body.role || !body.password) {
@@ -821,6 +860,7 @@ async function handleApi(request, response, url) {
   if (userMatch && request.method === "DELETE") {
     requirePermission(currentUser, "all");
     requireFeature(currentUser, "users");
+    replayIdempotentRequest(currentUser);
     const targetId = decodeRecordId(userMatch[1], "User id");
     const targetIndex = db.users.findIndex((user) => user.id === targetId);
     if (targetIndex === -1) return sendJson(response, 404, { error: "User not found" });
@@ -845,6 +885,7 @@ async function handleApi(request, response, url) {
   if (url.pathname === "/api/purchases" && request.method === "POST") {
     requirePermission(currentUser, "purchases");
     requireFeature(currentUser, "purchases");
+    replayIdempotentRequest(currentUser);
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["supplierId", "medicineId", "quantity", "unitCost", "date", "paidAmount", "paymentMethod", "accountId", "invoiceNumber"]);
     const purchase = createPurchase(body, currentUser);
@@ -857,6 +898,7 @@ async function handleApi(request, response, url) {
   if (purchaseMatch && request.method === "DELETE") {
     requirePermission(currentUser, "purchases");
     requireFeature(currentUser, "purchases");
+    replayIdempotentRequest(currentUser);
     const purchase = deletePurchase(decodeRecordId(purchaseMatch[1], "Purchase id"), currentUser, await readVoidReason(request));
     await saveDatabase(db);
     sendJson(response, 200, { purchase });
@@ -867,6 +909,7 @@ async function handleApi(request, response, url) {
   if (purchasePaymentMatch && request.method === "POST") {
     requirePermission(currentUser, "manageAccounting");
     requireAnyFeature(currentUser, ["purchases", "accounting"]);
+    replayIdempotentRequest(currentUser);
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["amount", "date", "method", "accountId", "notes"]);
     const payment = createSupplierPayment(decodeRecordId(purchasePaymentMatch[1], "Purchase id"), body, currentUser);
@@ -879,6 +922,7 @@ async function handleApi(request, response, url) {
   if (supplierPaymentMatch && request.method === "DELETE") {
     requirePermission(currentUser, "manageAccounting");
     requireAnyFeature(currentUser, ["purchases", "accounting"]);
+    replayIdempotentRequest(currentUser);
     const payment = deleteSupplierPayment(decodeRecordId(supplierPaymentMatch[1], "Supplier payment id"), currentUser, await readVoidReason(request));
     await saveDatabase(db);
     sendJson(response, 200, { payment });
@@ -888,6 +932,7 @@ async function handleApi(request, response, url) {
   if (url.pathname === "/api/sales" && request.method === "POST") {
     requirePermission(currentUser, "sales");
     requireFeature(currentUser, "sales");
+    replayIdempotentRequest(currentUser);
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["customerId", "date", "dueDate", "paymentMethod", "items", "bonusItems", "deliveryStatus", "allowExpiredOverride", "notes", "initialPaymentAmount", "initialPaymentMethod", "accountId"]);
     const result = createSale(body, currentUser);
@@ -900,6 +945,7 @@ async function handleApi(request, response, url) {
   if (saleMatch && request.method === "PUT") {
     requirePermission(currentUser, "sales");
     requireAnyFeature(currentUser, ["sales", "invoices"]);
+    replayIdempotentRequest(currentUser);
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["customerId", "date", "dueDate", "paymentMethod", "items", "bonusItems", "deliveryStatus", "allowExpiredOverride", "notes"]);
     const result = updateSale(decodeRecordId(saleMatch[1], "Sale id"), body, currentUser);
@@ -911,6 +957,7 @@ async function handleApi(request, response, url) {
   if (saleMatch && request.method === "DELETE") {
     requirePermission(currentUser, "sales");
     requireAnyFeature(currentUser, ["sales", "invoices"]);
+    replayIdempotentRequest(currentUser);
     const sale = deleteSale(decodeRecordId(saleMatch[1], "Sale id"), currentUser, await readVoidReason(request));
     await saveDatabase(db);
     sendJson(response, 200, sanitizeSaleResponse({ sale }, currentUser));
@@ -922,6 +969,7 @@ async function handleApi(request, response, url) {
     requirePermission(currentUser, "reports");
     requirePermission(currentUser, "sales");
     requireFeature(currentUser, "reports");
+    replayIdempotentRequest(currentUser);
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["invoiceId", "customerId", "medicineId", "quantity", "date"]);
     const result = updateSaleBonusItem(
@@ -939,6 +987,7 @@ async function handleApi(request, response, url) {
     requirePermission(currentUser, "reports");
     requirePermission(currentUser, "sales");
     requireFeature(currentUser, "reports");
+    replayIdempotentRequest(currentUser);
     const result = deleteSaleBonusItem(
       decodeRecordId(saleBonusMatch[1], "Sale id"),
       Number(saleBonusMatch[2]),
@@ -953,6 +1002,7 @@ async function handleApi(request, response, url) {
   if (paymentMatch && request.method === "POST") {
     requirePermission(currentUser, "createPaymentReceipts");
     requireAnyFeature(currentUser, ["invoices", "customerDebts"]);
+    replayIdempotentRequest(currentUser);
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["amount", "date", "method", "accountId", "notes"]);
     const payment = createCustomerPayment(decodeRecordId(paymentMatch[1], "Sale id"), body, currentUser);
@@ -965,6 +1015,7 @@ async function handleApi(request, response, url) {
   if (customerPaymentMatch && request.method === "DELETE") {
     requirePermission(currentUser, "createPaymentReceipts");
     requireAnyFeature(currentUser, ["invoices", "customerDebts"]);
+    replayIdempotentRequest(currentUser);
     const payment = deleteCustomerPayment(decodeRecordId(customerPaymentMatch[1], "Payment id"), currentUser, await readVoidReason(request));
     await saveDatabase(db);
     sendJson(response, 200, { payment });
@@ -975,6 +1026,7 @@ async function handleApi(request, response, url) {
   if (deliveryMatch && request.method === "POST") {
     requirePermission(currentUser, "sales");
     requireFeature(currentUser, "invoices");
+    replayIdempotentRequest(currentUser);
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["date", "customerType", "receiverName", "receiverPhone", "deliveryPerson", "notes"]);
     const receipt = createDeliveryReceipt(decodeRecordId(deliveryMatch[1], "Sale id"), body, currentUser);
@@ -987,6 +1039,7 @@ async function handleApi(request, response, url) {
   if (deliveryReceiptMatch && request.method === "DELETE") {
     requirePermission(currentUser, "sales");
     requireFeature(currentUser, "invoices");
+    replayIdempotentRequest(currentUser);
     const receipt = deleteDeliveryReceipt(decodeRecordId(deliveryReceiptMatch[1], "Delivery receipt id"), currentUser, await readVoidReason(request));
     await saveDatabase(db);
     sendJson(response, 200, { receipt });
@@ -997,6 +1050,7 @@ async function handleApi(request, response, url) {
   if (legacyPaymentMatch && request.method === "PATCH") {
     requirePermission(currentUser, "createPaymentReceipts");
     requireFeature(currentUser, "invoices");
+    replayIdempotentRequest(currentUser);
     const sale = db.sales.find((item) => item.id === decodeRecordId(legacyPaymentMatch[1], "Sale id"));
     if (!sale) return sendJson(response, 404, { error: "Invoice not found" });
     requireOperationalRecordAccess(currentUser, sale, "invoice");
@@ -1021,6 +1075,7 @@ async function handleApi(request, response, url) {
   if (url.pathname === "/api/expenses" && request.method === "POST") {
     requirePermission(currentUser, "manageExpenses");
     requireFeature(currentUser, "expenses");
+    replayIdempotentRequest(currentUser);
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["date", "vendorId", "description", "amount", "method", "accountId", "notes"]);
     const expense = createExpense(body, currentUser);
@@ -1033,6 +1088,7 @@ async function handleApi(request, response, url) {
   if (expenseMatch && request.method === "PUT") {
     requirePermission(currentUser, "manageExpenses");
     requireFeature(currentUser, "expenses");
+    replayIdempotentRequest(currentUser);
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["date", "vendorId", "description", "amount", "method", "accountId", "notes"]);
     const expense = updateExpense(decodeRecordId(expenseMatch[1], "Expense id"), body, currentUser);
@@ -1043,6 +1099,7 @@ async function handleApi(request, response, url) {
   if (expenseMatch && request.method === "DELETE") {
     requirePermission(currentUser, "manageExpenses");
     requireFeature(currentUser, "expenses");
+    replayIdempotentRequest(currentUser);
     const expense = deleteExpense(decodeRecordId(expenseMatch[1], "Expense id"), currentUser, { reason: await readVoidReason(request) });
     await saveDatabase(db);
     sendJson(response, 200, { expense });
@@ -1052,6 +1109,7 @@ async function handleApi(request, response, url) {
   if (url.pathname === "/api/salaries" && request.method === "POST") {
     requirePermission(currentUser, "manageExpenses");
     requireFeature(currentUser, "payroll");
+    replayIdempotentRequest(currentUser);
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["employeeName", "month", "baseSalary", "deductions", "bonuses", "advances", "netPaidAmount", "accountId", "notes"]);
     const salary = createSalaryPayment(body, currentUser);
@@ -1064,6 +1122,7 @@ async function handleApi(request, response, url) {
   if (salaryMatch && request.method === "DELETE") {
     requirePermission(currentUser, "manageExpenses");
     requireFeature(currentUser, "payroll");
+    replayIdempotentRequest(currentUser);
     const salary = deleteSalaryPayment(decodeRecordId(salaryMatch[1], "Salary id"), currentUser, await readVoidReason(request));
     await saveDatabase(db);
     sendJson(response, 200, { salary });
@@ -1073,6 +1132,7 @@ async function handleApi(request, response, url) {
   if (url.pathname === "/api/withdrawals" && request.method === "POST") {
     requirePermission(currentUser, "manageAccounting");
     requireFeature(currentUser, "banking");
+    replayIdempotentRequest(currentUser);
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["date", "type", "amount", "withdrawnBy", "accountId", "reason", "notes"]);
     const withdrawal = createWithdrawal(body, currentUser);
@@ -1085,6 +1145,7 @@ async function handleApi(request, response, url) {
   if (withdrawalMatch && request.method === "PUT") {
     requirePermission(currentUser, "manageAccounting");
     requireFeature(currentUser, "banking");
+    replayIdempotentRequest(currentUser);
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["date", "type", "amount", "withdrawnBy", "accountId", "reason", "notes"]);
     const withdrawal = updateWithdrawal(decodeRecordId(withdrawalMatch[1], "Withdrawal id"), body, currentUser);
@@ -1095,6 +1156,7 @@ async function handleApi(request, response, url) {
   if (withdrawalMatch && request.method === "DELETE") {
     requirePermission(currentUser, "manageAccounting");
     requireFeature(currentUser, "banking");
+    replayIdempotentRequest(currentUser);
     const withdrawal = deleteWithdrawal(decodeRecordId(withdrawalMatch[1], "Withdrawal id"), currentUser, await readVoidReason(request));
     await saveDatabase(db);
     sendJson(response, 200, { withdrawal });
@@ -1104,6 +1166,7 @@ async function handleApi(request, response, url) {
   if (url.pathname === "/api/bank-accounts" && request.method === "POST") {
     requirePermission(currentUser, "manageBankAccounts");
     requireFeature(currentUser, "banking");
+    replayIdempotentRequest(currentUser);
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["name", "type", "openingBalance"]);
     const account = createBankAccount(body, currentUser);
@@ -1116,6 +1179,7 @@ async function handleApi(request, response, url) {
   if (bankAccountMatch && request.method === "PATCH") {
     requirePermission(currentUser, "all");
     requireFeature(currentUser, "banking");
+    replayIdempotentRequest(currentUser);
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["adjustmentAmount", "reason", "date"]);
     const account = adjustBankAccount(decodeRecordId(bankAccountMatch[1], "Bank account id"), body, currentUser);
@@ -1127,6 +1191,7 @@ async function handleApi(request, response, url) {
   if (bankAccountMatch && request.method === "DELETE") {
     requirePermission(currentUser, "manageBankAccounts");
     requireFeature(currentUser, "banking");
+    replayIdempotentRequest(currentUser);
     const account = deleteBankAccount(decodeRecordId(bankAccountMatch[1], "Bank account id"), currentUser);
     await saveDatabase(db);
     sendJson(response, 200, { account });
@@ -1136,6 +1201,7 @@ async function handleApi(request, response, url) {
   if (url.pathname === "/api/internal-transfers" && request.method === "POST") {
     requirePermission(currentUser, "manageBankAccounts");
     requireFeature(currentUser, "banking");
+    replayIdempotentRequest(currentUser);
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["fromAccountId", "toAccountId", "amount", "date", "notes"]);
     const transfer = createInternalTransfer(body, currentUser);
@@ -1148,6 +1214,7 @@ async function handleApi(request, response, url) {
   if (internalTransferMatch && request.method === "PUT") {
     requirePermission(currentUser, "manageBankAccounts");
     requireFeature(currentUser, "banking");
+    replayIdempotentRequest(currentUser);
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["fromAccountId", "toAccountId", "amount", "date", "notes"]);
     const transfer = updateInternalTransfer(decodeRecordId(internalTransferMatch[1], "Transfer id"), body, currentUser);
@@ -1158,6 +1225,7 @@ async function handleApi(request, response, url) {
   if (internalTransferMatch && request.method === "DELETE") {
     requirePermission(currentUser, "manageBankAccounts");
     requireFeature(currentUser, "banking");
+    replayIdempotentRequest(currentUser);
     const transfer = deleteInternalTransfer(decodeRecordId(internalTransferMatch[1], "Transfer id"), currentUser, await readVoidReason(request));
     await saveDatabase(db);
     sendJson(response, 200, { transfer });
@@ -1168,6 +1236,7 @@ async function handleApi(request, response, url) {
   if (moduleMatch && request.method === "PATCH") {
     requirePermission(currentUser, "all");
     requireFeature(currentUser, "settings");
+    replayIdempotentRequest(currentUser);
     const key = cleanText(moduleMatch[1]);
     if (!(key in db.modules)) return sendJson(response, 404, { error: "Module not found" });
     const body = await readJsonBody(request);
@@ -1183,6 +1252,7 @@ async function handleApi(request, response, url) {
   if (url.pathname === "/api/feature-visibility" && request.method === "PATCH") {
     requirePermission(currentUser, "all");
     requireFeature(currentUser, "settings");
+    replayIdempotentRequest(currentUser);
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["role", "hiddenFeatures"]);
     const role = cleanText(body.role || "");
@@ -3426,7 +3496,7 @@ function enforceCsrf(request, session) {
   assertSameOrigin(request);
   const token = request.headers["x-csrf-token"];
   if (!timingSafeTextEqual(token, session.csrfToken)) {
-    throwError("Invalid request token", 403);
+    throw Object.assign(new Error("Invalid request token"), { statusCode: 403, code: "CSRF_TOKEN_INVALID" });
   }
 }
 
@@ -3621,8 +3691,10 @@ function readJsonBody(request, options = {}) {
     });
     request.on("end", () => {
       if (settled) return;
-      if (!chunks.length) {
+      request.__alnawaaBodyBytes = receivedBytes;
+      if (receivedBytes === 0) {
         request.__alnawaaParsedBody = {};
+        settled = true;
         return resolve({});
       }
       try {
@@ -3637,6 +3709,7 @@ function readJsonBody(request, options = {}) {
       }
     });
     request.on("error", fail);
+    request.on("aborted", () => fail(Object.assign(new Error("Request body was interrupted"), { statusCode: 400 })));
   });
   return request.__alnawaaJsonBodyPromise;
 }
@@ -3682,6 +3755,12 @@ async function commitIdempotentResponse(stagedWrite, response, statusCode, paylo
   const queued = saveQueue.then(write, write);
   saveQueue = queued.catch(() => {});
   await queued;
+  if (options.sessionChanges?.revokeUserId && !snapshot.users.some(user => user.id === options.sessionChanges.revokeUserId)) {
+    // PostgreSQL SetNull relations are authoritative after account deletion.
+    // Reload so subsequent writes/exports cannot carry stale creator references.
+    db = await activeStorage.loadDatabase();
+    persistedDb = JSON.parse(JSON.stringify(db));
+  }
   sendJsonDirect(response, statusCode, payload);
 }
 
@@ -3695,13 +3774,37 @@ function canonicalRequestBodyHash(request) {
   if (!request?.__alnawaaJsonBodyPromise) {
     throw new Error("Idempotent write did not parse its request body before persistence.");
   }
-  // Every write route awaits readJsonBody before saveDatabase. The resolved
-  // canonical JSON, not its incidental whitespace/key order, is the identity.
+  // Middleware awaits the parser even for routes without a JSON body contract.
+  // Keep existing JSON hashes compatible with already completed requests.
   // The route/method/user/key remain part of the unique database identity.
   if (!request.__alnawaaParsedBody) {
     throw new Error("Idempotent request body was not available for hashing.");
   }
-  return crypto.createHash("sha256").update(canonicalJson(request.__alnawaaParsedBody)).digest("hex");
+  const identity = request.__alnawaaBodyBytes === 0 ? "alnawaa:empty-body:v1" : canonicalJson(request.__alnawaaParsedBody);
+  return crypto.createHash("sha256").update(identity).digest("hex");
+}
+
+function replayIdempotentRequest(currentUser) {
+  const context = requestContextStorage.getStore();
+  const record = context?.replay;
+  if (!record) return;
+  // Called after the route's current RBAC/feature checks, before resource
+  // existence/business validation. Deleted resources may only exist in the
+  // authenticated user's stored response, which retains their ownership.
+  const requestPath = context.idempotency.path;
+  const saleMatch = requestPath.match(/^\/api\/sales\/([^/]+)/);
+  if (saleMatch || /^\/api\/(customer-payments|delivery-receipts)\//.test(requestPath)) {
+    const payload = record.responseBody;
+    const saved = payload?.sale || payload?.payment || payload?.receipt;
+    const saleId = saleMatch ? decodeRecordId(saleMatch[1], "Sale id") : saved?.saleId;
+    const sale = db.sales.find(item => item.id === saleId);
+    requireOperationalRecordAccess(currentUser, sale || saved, "invoice or receipt");
+    if (payload?.sale) requireOperationalRecordAccess(currentUser, payload.sale, "invoice");
+  }
+  throw Object.assign(new Error("An identical completed request is being replayed."), {
+    code: "IDEMPOTENCY_REPLAY", responseCode: record.responseCode,
+    responseBody: record.responseBody?.sale ? sanitizeSaleResponse(record.responseBody, currentUser) : record.responseBody,
+  });
 }
 
 function canonicalJson(value) {

@@ -1,0 +1,103 @@
+✖ bodyless user DELETE persists, revokes sessions, replays once, and preserves security (1216.058292ms)
+✖ invoice void accepts CSRF/reason, restores sold and bonus stock, reverses money/receipts exactly once on concurrent and later retries (245.781292ms)
+✖ durable transaction replays a completed request without aborting on a unique violation (46.945375ms)
+✖ browser refreshes stale CSRF for the same user without changing the mutation body or idempotency key (2.113583ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 0
+ℹ fail 4
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2880.926792
+
+✖ failing tests:
+
+test at test/write-regression.integration.test.js:59:29
+✖ bodyless user DELETE persists, revokes sessions, replays once, and preserves security (1216.058292ms)
+  AssertionError [ERR_ASSERTION]: DATABASE_URL is not set. Using JSON storage.
+  Configured administrator password rotation was applied. Remove bootstrap administrator environment variables before the next start.
+  AlnawaaERP Official is running at http://127.0.0.1:60127
+  Storage: json
+  PostgreSQL import marker is valid. Using PostgreSQL storage.
+  AlnawaaERP Official is running at http://127.0.0.1:60159
+  Storage: postgres
+  {"level":"error","event":"request_failed","message":"Idempotent write did not parse its request body before persistence.","method":"DELETE","path":"/api/users/usr-afecd93a-471b-429c-b991-cf0dafe5248e","at":"2026-09-13T18:59:02.520Z"}
+  
+  
+  500 !== 200
+  
+      at TestContext.<anonymous> (/private/tmp/alnawaa-before-write-fix/test/write-regression.integration.test.js:75:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1313:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 500,
+    expected: 200,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test/write-regression.integration.test.js:59:29
+✖ invoice void accepts CSRF/reason, restores sold and bonus stock, reverses money/receipts exactly once on concurrent and later retries (245.781292ms)
+  Error: Invalid request token
+      at Object.api (evalmachine.<anonymous>:43:27)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Promise.all (index 0)
+      at async TestContext.<anonymous> (/private/tmp/alnawaa-before-write-fix/test/write-regression.integration.test.js:154:19)
+      at async Test.run (node:internal/test_runner/test:1313:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:897:7)
+
+test at test/write-regression.integration.test.js:59:29
+✖ durable transaction replays a completed request without aborting on a unique violation (46.945375ms)
+  AssertionError [ERR_ASSERTION]: The validation function is expected to return "true". Received false
+  
+  Caught error:
+  
+  PrismaClientUnknownRequestError: 
+  Invalid `prisma.idempotencyKey.findUnique()` invocation in
+  /private/tmp/alnawaa-before-write-fix/lib/postgres-store.js:674:50
+  
+    671   return { id: created.id, state: "new" };
+    672 } catch (error) {
+    673   if (error?.code !== "P2002") throw error;
+  → 674   const existing = await prisma.idempotencyKey.findUnique(
+  Error occurred during query execution:
+  ConnectorError(ConnectorError { user_facing_error: None, kind: QueryError(PostgresError { code: "25P02", message: "current transaction is aborted, commands ignored until end of transaction block", severity: "ERROR", detail: None, column: None, hint: None }), transient: false })
+      at async TestContext.<anonymous> (/private/tmp/alnawaa-before-write-fix/test/write-regression.integration.test.js:363:3)
+      at async Test.run (node:internal/test_runner/test:1313:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:897:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: PrismaClientUnknownRequestError: 
+    Invalid `prisma.idempotencyKey.findUnique()` invocation in
+    /private/tmp/alnawaa-before-write-fix/lib/postgres-store.js:674:50
+    
+      671   return { id: created.id, state: "new" };
+      672 } catch (error) {
+      673   if (error?.code !== "P2002") throw error;
+    → 674   const existing = await prisma.idempotencyKey.findUnique(
+    Error occurred during query execution:
+    ConnectorError(ConnectorError { user_facing_error: None, kind: QueryError(PostgresError { code: "25P02", message: "current transaction is aborted, commands ignored until end of transaction block", severity: "ERROR", detail: None, column: None, hint: None }), transient: false })
+        at ei.handleRequestError (/Users/macbook/Documents/Codex/Alnawaaerp/erp/outputs/AlnawaaERP-Official/node_modules/@prisma/client/runtime/library.js:121:7458)
+        at ei.handleAndLogRequestError (/Users/macbook/Documents/Codex/Alnawaaerp/erp/outputs/AlnawaaERP-Official/node_modules/@prisma/client/runtime/library.js:121:6593)
+        at ei.request (/Users/macbook/Documents/Codex/Alnawaaerp/erp/outputs/AlnawaaERP-Official/node_modules/@prisma/client/runtime/library.js:121:6300)
+        at async a (/Users/macbook/Documents/Codex/Alnawaaerp/erp/outputs/AlnawaaERP-Official/node_modules/@prisma/client/runtime/library.js:130:9551)
+        at async reserveIdempotencyKey (/private/tmp/alnawaa-before-write-fix/lib/postgres-store.js:674:22)
+        at async prisma.$transaction.timeout (/private/tmp/alnawaa-before-write-fix/lib/postgres-store.js:454:21)
+        at async Proxy._transactionWithCallback (/Users/macbook/Documents/Codex/Alnawaaerp/erp/outputs/AlnawaaERP-Official/node_modules/@prisma/client/runtime/library.js:130:8120)
+        at async persistDatabaseChanges (/private/tmp/alnawaa-before-write-fix/lib/postgres-store.js:451:3)
+        at async waitForActual (node:assert:646:5)
+        at async strict.rejects (node:assert:769:25),
+    operator: 'rejects',
+    diff: 'simple'
+  }
+
+test at test/write-regression.integration.test.js:368:1
+✖ browser refreshes stale CSRF for the same user without changing the mutation body or idempotency key (2.113583ms)
+  Error: Invalid request token
+      at Object.api (evalmachine.<anonymous>:43:27)
+      at async TestContext.<anonymous> (/private/tmp/alnawaa-before-write-fix/test/write-regression.integration.test.js:380:18)
+      at async Test.run (node:internal/test_runner/test:1313:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:897:7)

@@ -1,0 +1,17 @@
+
+> alnawaa-erp-official@1.0.0 prebuild
+> npm run statement:assets
+
+
+> alnawaa-erp-official@1.0.0 statement:assets
+> node scripts/prepare-statement-assets.js
+
+Statement public assets verified (unchanged image and Arabic fonts).
+
+> alnawaa-erp-official@1.0.0 build
+> npm run check
+
+
+> alnawaa-erp-official@1.0.0 check
+> node --check server.js && node --check public/app.js && node --check lib/security.js && node --check lib/postgres-store.js && node --check lib/json-normalize.js && node --check lib/import-validation.js && node --check lib/customer-statement.js && node --check lib/customer-statement-pdf.js && node --check lib/customer-statement-pdf-text.js && node --check lib/customer-statement-template.js && node --check scripts/import-json-to-postgres.js && node --check scripts/validate-postgres-import.js && node --check scripts/idempotency-reconciliation-report.js && node --check scripts/storage-health.js
+

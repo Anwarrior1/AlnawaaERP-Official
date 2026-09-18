@@ -1545,17 +1545,17 @@ function handleAlertsPanelClick(event) {
 }
 
 function renderDashboard() {
-  const monthStart = currentMonthStart();
   const monthEnd = currentMonthEnd();
-  const totalSales = sumByDate(state.sales, "total", monthStart, monthEnd);
-  const totalPurchases = sumByDate(state.purchases, "total", monthStart, monthEnd);
-  const paymentsReceived = sumByDate(state.customerPayments, "amount", monthStart, monthEnd);
-  const supplierPayments = sumByDate(state.supplierPayments, "amount", monthStart, monthEnd);
-  const expenses = sumByDate(state.expenses.filter((item) => item.source !== "salary"), "amount", monthStart, monthEnd);
-  const salaries = sumByDate(state.salaryPayments, "netPaidAmount", monthStart, monthEnd);
-  const withdrawals = sumByDate(state.withdrawals, "amount", monthStart, monthEnd);
-  const cogs = state.sales
-    .filter((sale) => inDateRange(sale.date, monthStart, monthEnd))
+  const periodTotals = state.dashboardPeriodTotals || {};
+  const totalSales = periodTotals.totalSales ?? sumByDate(state.sales, "total", "", monthEnd);
+  const totalPurchases = periodTotals.totalPurchases ?? sumByDate(state.purchases, "total", "", monthEnd);
+  const paymentsReceived = periodTotals.paymentsReceived ?? sumByDate(state.customerPayments, "amount", "", monthEnd);
+  const supplierPayments = periodTotals.supplierPayments ?? sumByDate(state.supplierPayments, "amount", "", monthEnd);
+  const expenses = periodTotals.expenses ?? sumByDate(state.expenses.filter((item) => item.source !== "salary"), "amount", "", monthEnd);
+  const salaries = periodTotals.salaries ?? sumByDate(state.salaryPayments, "netPaidAmount", "", monthEnd);
+  const withdrawals = periodTotals.withdrawals ?? sumByDate(state.withdrawals, "amount", "", monthEnd);
+  const cogs = periodTotals.cogs ?? state.sales
+    .filter((sale) => inDateRange(sale.date, "", monthEnd))
     .reduce((sum, sale) => sum + saleItemCostTotal(sale), 0);
   const grossProfit = totalSales - cogs;
   const netProfit = grossProfit - expenses - salaries;
@@ -1566,20 +1566,20 @@ function renderDashboard() {
   const jumhouria = accountByName("Jumhouria Bank")?.currentBalance || 0;
 
   elements.metricGrid.innerHTML = [
-    ["Sales this month", formatMoney(totalSales), "Invoice revenue", "sales", "primary", "financial"],
-    ["Purchases this month", formatMoney(totalPurchases), "Supplier invoices", "purchases", "warning", "financial"],
-    ["Gross profit", formatMoney(grossProfit), "Sales - COGS", "profit", "positive", "profit"],
-    ["Net profit estimate", formatMoney(netProfit), "Gross profit - expenses - salaries", "reports", "primary", "profit"],
-    ["Payments received", formatMoney(paymentsReceived), "Customer receipts", "money", "positive", "payments"],
-    ["Supplier payments", formatMoney(supplierPayments), "Accounts payable paid", "accounting", "warning", "payments"],
+    ["Sales — All time", formatMoney(totalSales), "Invoice revenue", "sales", "primary", "financial"],
+    ["Purchases — All time", formatMoney(totalPurchases), "Supplier invoices", "purchases", "warning", "financial"],
+    ["Gross profit — All time", formatMoney(grossProfit), "Sales - COGS", "profit", "positive", "profit"],
+    ["Net profit estimate — All time", formatMoney(netProfit), "Gross profit - expenses - salaries", "reports", "primary", "profit"],
+    ["Payments received — All time", formatMoney(paymentsReceived), "Customer receipts", "money", "positive", "payments"],
+    ["Supplier payments — All time", formatMoney(supplierPayments), "Accounts payable paid", "accounting", "warning", "payments"],
     ["Customer receivables", formatMoney(receivables), "Open customer balances", "customers", "primary", "payments"],
     ["Supplier payables", formatMoney(payables), "Open supplier balances", "suppliers", "negative", "payments"],
     ["Cashbox balance", formatMoney(cashbox), "Main cashbox", "money", "primary", "banking"],
     ["Al Nouran Bank", formatMoney(alNouran), "Bank account", "banking", "primary", "banking"],
     ["Jumhouria Bank", formatMoney(jumhouria), "Bank account", "banking", "primary", "banking"],
-    ["Withdrawals", formatMoney(withdrawals), "Owner/employee/cash withdrawals", "banking", "danger", "banking"],
-    ["Expenses this month", formatMoney(expenses), "Operating expenses", "expenses", "negative", "operating"],
-    ["Salaries this month", formatMoney(salaries), "Payroll paid", "payroll", "warning", "operating"],
+    ["Withdrawals — All time", formatMoney(withdrawals), "Owner/employee/cash withdrawals", "banking", "danger", "banking"],
+    ["Expenses — All time", formatMoney(expenses), "Operating expenses", "expenses", "negative", "operating"],
+    ["Salaries — All time", formatMoney(salaries), "Payroll paid", "payroll", "warning", "operating"],
   ]
     .map(([label, value, detail, icon, tone, group], index) => `
       <article class="metric-card metric-${tone}" data-metric-group="${escapeHtml(group)}" style="--metric-index: ${index}">

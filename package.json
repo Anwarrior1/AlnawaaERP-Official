@@ -20,7 +20,7 @@
     "idempotency:reconcile:report": "node scripts/idempotency-reconciliation-report.js",
     "storage:health": "node scripts/storage-health.js",
     "test": "node --test test/*.test.js",
-    "check": "node --check server.js && node --check public/app.js && node --check lib/security.js && node --check lib/postgres-store.js && node --check lib/json-normalize.js && node --check lib/import-validation.js && node --check lib/customer-statement.js && node --check lib/customer-statement-pdf.js && node --check lib/customer-statement-pdf-text.js && node --check lib/customer-statement-template.js && node --check scripts/import-json-to-postgres.js && node --check scripts/validate-postgres-import.js && node --check scripts/idempotency-reconciliation-report.js && node --check scripts/storage-health.js",
+    "check": "node --check server.js && node --check public/app.js && node --check lib/security.js && node --check lib/postgres-store.js && node --check lib/json-normalize.js && node --check lib/import-validation.js && node --check lib/dashboard-period-totals.js && node --check lib/customer-statement.js && node --check lib/customer-statement-pdf.js && node --check lib/customer-statement-pdf-text.js && node --check lib/customer-statement-template.js && node --check scripts/import-json-to-postgres.js && node --check scripts/validate-postgres-import.js && node --check scripts/idempotency-reconciliation-report.js && node --check scripts/storage-health.js",
     "build": "npm run check"
   },
   "dependencies": {

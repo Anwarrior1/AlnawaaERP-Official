@@ -10,6 +10,7 @@ const { createPostgresStore } = require("./lib/postgres-store");
 const { calculateCustomerStatement } = require("./lib/customer-statement");
 const { renderCustomerStatementPdf, statementFilename } = require("./lib/customer-statement-pdf");
 const { buildCustomerStatementTemplateLayout } = require("./lib/customer-statement-template");
+const { calculateDashboardPeriodTotals } = require("./lib/dashboard-period-totals");
 const { validateReferences, findDuplicateTopLevelIds } = require("./lib/import-validation");
 const {
   MAX_COLLECTION_LENGTH,
@@ -3820,8 +3821,10 @@ function sanitizeDatabase(source, user) {
   const canViewExpenses = canViewFinance || canAccessFeature(user, "expenses", source) || canAccessFeature(user, "vendors", source);
   const canViewPartners = canAccessFeature(user, "partners", source);
   const availableFeatures = featureCatalog.filter((feature) => canAccessFeature(user, feature.key, source)).map((feature) => feature.key);
-  const sales = boundedRecords(scopedOperationalRecords(source.sales, user)).map((sale) => sanitizeSaleForUser(sale, user));
+  const dashboardSales = scopedOperationalRecords(source.sales, user).map((sale) => sanitizeSaleForUser(sale, user));
+  const sales = boundedRecords(dashboardSales);
   const saleIds = new Set(sales.map((sale) => sale.id));
+  const dashboardSaleIds = new Set(dashboardSales.map((sale) => sale.id));
   const customerPayments = canViewFinance
     ? boundedRecords(source.customerPayments)
     : boundedRecords(source.customerPayments.filter((payment) => saleIds.has(payment.saleId)));
@@ -3856,6 +3859,16 @@ function sanitizeDatabase(source, user) {
     bankAccounts: canViewFinance ? boundedRecords(source.bankAccounts) : [],
     accountTransactions: canViewFinance ? boundedRecords(source.accountTransactions) : [],
     internalTransfers: canViewFinance ? boundedRecords(source.internalTransfers) : [],
+    dashboardPeriodTotals: calculateDashboardPeriodTotals({
+      through: currentMonthEnd(),
+      sales: dashboardSales,
+      purchases: hasPermission(user, "purchases") ? source.purchases : [],
+      customerPayments: canViewFinance ? source.customerPayments : source.customerPayments.filter((payment) => dashboardSaleIds.has(payment.saleId)),
+      supplierPayments: canViewFinance ? source.supplierPayments : [],
+      expenses: canViewFinance ? source.expenses : [],
+      salaryPayments: canViewFinance ? source.salaryPayments : [],
+      withdrawals: canViewFinance ? source.withdrawals : [],
+    }),
     permissions: permissionsByRole[user.role] || [],
     auditLogs: hasPermission(user, "all") ? source.auditLogs.slice(-50) : [],
   };
@@ -4172,6 +4185,11 @@ function roundMoney(value) {
 
 function dateOnly() {
   return new Date().toISOString().slice(0, 10);
+}
+
+function currentMonthEnd() {
+  const [year, month] = dateOnly().split("-").map(Number);
+  return new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
 }
 
 function normalizeDateOnly(value, fallback = dateOnly()) {

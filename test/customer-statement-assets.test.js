@@ -4,12 +4,50 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const crypto = require("node:crypto");
 const { execFileSync } = require("node:child_process");
+const PNG = require("png-js");
 const { calculateCustomerStatement } = require("../lib/customer-statement");
 const root = path.resolve(__dirname, "..");
 
 test("public approved template is an unchanged copy of refs/1.png", () => {
   assert.deepEqual(fs.readFileSync(path.join(root, "public/assets/customer-statement-1.png")), fs.readFileSync(path.join(root, "refs/1.png")));
+});
+
+test("customer statement keeps white paper and uninterrupted header artwork without changing protected pixels", async () => {
+  const image = fs.readFileSync(path.join(root, "refs/1.png"));
+  const png = new PNG(image);
+  const pixels = await new Promise((resolve) => png.decode(resolve));
+  assert.equal(png.width, 4419);
+  assert.equal(png.height, 6250);
+
+  const pixelsOutsideHeaderPatches = crypto.createHash("sha256");
+  const headerForegroundPixels = crypto.createHash("sha256");
+  let headerPatchPixels = 0;
+  let oldBackgroundPixels = 0;
+  for (let offset = 0; offset < pixels.length; offset += 4) {
+    const pixelIndex = offset / 4;
+    const x = pixelIndex % png.width;
+    const y = Math.floor(pixelIndex / png.width);
+    const [red, green, blue, alpha] = pixels.subarray(offset, offset + 4);
+    const white = red === 255 && green === 255 && blue === 255 && alpha === 255;
+    const headerPatchRegion = (x < 1900 && y < 1000) || (x > 2500 && y < 1300);
+    const lightPatch = headerPatchRegion && !white && red >= 235 && green >= 230 && blue >= 215;
+    if (red === 245 && green === 240 && blue === 229 && alpha === 255) {
+      oldBackgroundPixels += 1;
+    }
+    const entry = Buffer.allocUnsafe(8);
+    entry.writeUInt32BE(pixelIndex, 0);
+    entry[4] = red; entry[5] = green; entry[6] = blue; entry[7] = alpha;
+    if (!headerPatchRegion) pixelsOutsideHeaderPatches.update(entry);
+    else if (lightPatch) headerPatchPixels += 1;
+    else if (!white) headerForegroundPixels.update(entry);
+  }
+
+  assert.equal(oldBackgroundPixels, 0);
+  assert.equal(headerPatchPixels, 0);
+  assert.equal(pixelsOutsideHeaderPatches.digest("hex"), "c1a1d4b9482983a255de9a954121ca077c871f4d76e89d063dea3e7a89f9f854");
+  assert.equal(headerForegroundPixels.digest("hex"), "369a42f9f870e2ba8730182b692e7d2042429dfa9f341f9273c5d4547c97a4af");
 });
 
 test("statement Cairo runtime fonts preserve both provided source files", () => {

@@ -20,8 +20,14 @@
     "idempotency:reconcile:report": "node scripts/idempotency-reconciliation-report.js",
     "storage:health": "node scripts/storage-health.js",
     "test": "node --test test/*.test.js",
-    "check": "node --check server.js && node --check public/app.js && node --check lib/security.js && node --check lib/postgres-store.js && node --check lib/json-normalize.js && node --check lib/import-validation.js && node --check lib/dashboard-period-totals.js && node --check lib/customer-statement.js && node --check lib/customer-statement-pdf.js && node --check lib/customer-statement-pdf-text.js && node --check lib/customer-statement-template.js && node --check scripts/import-json-to-postgres.js && node --check scripts/validate-postgres-import.js && node --check scripts/idempotency-reconciliation-report.js && node --check scripts/storage-health.js",
-    "build": "npm run check"
+    "check": "node scripts/check-syntax.js",
+    "build": "npm run check",
+    "lint": "eslint --no-cache --max-warnings=0 server.js lib public scripts test eslint.config.cjs",
+    "typecheck": "node scripts/verify-static.js --types-only",
+    "typecheck:node": "tsc --project tsconfig.node.json",
+    "typecheck:browser": "tsc --project tsconfig.browser.json",
+    "typecheck:tests": "tsc --project tsconfig.tests.json",
+    "verify:static": "node scripts/verify-static.js"
   },
   "dependencies": {
     "@prisma/client": "^6.2.1",
@@ -31,6 +37,11 @@
     "pdfkit": "^0.17.2"
   },
   "devDependencies": {
-    "prisma": "^6.2.1"
+    "@eslint/js": "10.0.1",
+    "@types/node": "24.19.2",
+    "eslint": "10.14.0",
+    "globals": "17.14.0",
+    "prisma": "^6.2.1",
+    "typescript": "6.0.3"
   }
 }

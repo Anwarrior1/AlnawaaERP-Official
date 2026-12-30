@@ -1,0 +1,76 @@
+/* Keep the atmosphere local to the authenticated shell. */
+body.theme-dark #appShell {
+  --aurora-base: #090f13;
+  --aurora-depth: #0b1418;
+  --aurora-teal: #103f42;
+  --aurora-teal-soft: #123337;
+  --aurora-coral: #35221f;
+  --aurora-shadow: #070b0e;
+  isolation: isolate;
+  background: var(--aurora-base);
+}
+
+body.theme-dark #appShell > .workspace { background: transparent; }
+
+.shell-aurora { display: none; }
+
+body.theme-dark #appShell > .shell-aurora {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  --aurora-key: clamp(110px, 16vw, 225px);
+  --aurora-fill: calc(100% - clamp(80px, 13vw, 185px));
+  background:
+    radial-gradient(ellipse min(370px, 46vw) min(360px, 46vh) at var(--aurora-key) 158px,
+      color-mix(in srgb, var(--aurora-teal) 60%, transparent),
+      color-mix(in srgb, var(--aurora-teal-soft) 45%, transparent) 50%, transparent),
+    radial-gradient(ellipse min(320px, 42vw) min(290px, 37vh) at var(--aurora-fill) 94px,
+      color-mix(in srgb, var(--aurora-coral) 59%, transparent), transparent),
+    linear-gradient(180deg, var(--aurora-depth), var(--aurora-base) 57%, var(--aurora-shadow));
+}
+
+[dir="rtl"] body.theme-dark #appShell > .shell-aurora {
+  --aurora-key: calc(100% - clamp(110px, 16vw, 225px));
+  --aurora-fill: clamp(80px, 13vw, 185px);
+}
+
+/* Keep the moving reflection bounded to the brand and rail. The large
+   atmosphere remains stationary behind the workspace and its backdrop blur. */
+.shell-aurora::before {
+  content: "";
+  position: absolute;
+  inset-block-start: -45px;
+  inset-inline-start: -31px;
+  inline-size: 162px;
+  block-size: 345px;
+  background: radial-gradient(ellipse closest-side,
+    color-mix(in srgb, var(--aurora-teal) 42%, transparent), transparent);
+  translate: var(--aurora-x, 0px) var(--aurora-y, 0px);
+  transform-origin: left center;
+  scale: 1;
+  transition:
+    translate 480ms cubic-bezier(.2,.65,.35,1),
+    scale var(--sidebar-travel, 320ms) var(--sidebar-motion-ease, ease-out);
+}
+
+[dir="rtl"] .shell-aurora::before { transform-origin: right center; }
+
+@media (min-width: 761px) {
+  #appShell[data-sidebar-compact] > .shell-aurora::before { scale: .68 .94; }
+}
+
+@media (max-width: 760px) {
+  .shell-aurora::before {
+    opacity: .67;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell-aurora::before {
+    transition: none;
+    translate: none;
+  }
+}

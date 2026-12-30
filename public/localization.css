@@ -1,0 +1,100 @@
+/* Local faces deliberately reuse statement URLs so the browser HTTP cache can
+   share the unchanged bytes with document-specific font aliases. */
+@font-face {
+  font-family: "Cairo";
+  src: url("/fonts/cairo-statement-regular.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Cairo";
+  src: url("/fonts/cairo-statement-semibold.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+}
+
+/* English retains its existing typography. No global preload is required. */
+html[lang="ar"] body {
+  font-family: "Cairo", Tahoma, Arial, sans-serif;
+  font-synthesis: none;
+}
+html[lang="ar"] :is(button, input, select, textarea) {
+  font-family: inherit;
+}
+html[lang="ar"] :is(.statement-paper, .payment-receipt-paper) {
+  font-family: "Cairo", Tahoma, Arial, sans-serif;
+}
+/* Available emphasis is real 600; other existing heavy declarations resolve
+   to that face with synthesis disabled rather than fabricating a bold face. */
+html[lang="ar"] :is(b, strong, h1, h2, h3, h4, h5, h6, th, .primary-button, .nav-item, .sidebar-action-button) {
+  font-weight: 600;
+}
+
+/* The inherited RTL direction already starts a normal flex row at the right.
+   Undo the older row-reverse rules, which apply a second reversal. */
+html[lang="ar"][dir="rtl"] :is(.nav-item, .table-actions, .button-row,
+  .feature-toggle, .activity-item, .audit-item, .report-card, .user-menu-item) {
+  flex-direction: row;
+}
+html[lang="ar"][dir="rtl"] :is(th, td, input, select, textarea, .user-menu-item) {
+  text-align: start;
+}
+html[lang="ar"][dir="rtl"] .user-menu-dropdown {
+  right: auto;
+  left: auto;
+  inset-inline-end: 0;
+}
+html[lang="ar"][dir="rtl"] .toast {
+  right: auto;
+  left: auto;
+  inset-inline-end: 20px;
+}
+/* Keep exact machine-readable text in its original order. Apply this helper
+   only to identified data, never entire mixed-prose containers. */
+html[lang="ar"][dir="rtl"] .l10n-data,
+.l10n-data,
+bdi[dir="ltr"],
+html[lang="ar"] :is(input[type="number"], input[type="email"], input[type="url"], input[type="tel"], input[type="date"], input[type="datetime-local"], input[type="time"]) {
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-align: start;
+}
+/* Explicit opt-in only: logos, charts, medical art and general icons keep
+   their orientation. */
+html[dir="rtl"] .l10n-directional-icon {
+  transform: scaleX(-1);
+}
+
+@media screen {
+  html[lang="ar"] dialog {
+    max-inline-size: calc(100vw - 28px);
+    max-block-size: calc(100dvh - 28px);
+    overflow: auto;
+  }
+  html[lang="ar"] :is(.dialog-header, .dialog-actions) {
+    min-inline-size: 0;
+    flex-wrap: wrap;
+  }
+  html[lang="ar"] :is(.dialog-header h3, label, .panel-header h2) {
+    overflow-wrap: anywhere;
+  }
+  html[lang="ar"] :is(input, select, textarea) {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+  html[lang="ar"] :is(.table-wrap, .statement-table-wrap) {
+    overflow-x: auto;
+  }
+  html[lang="ar"] :is(button, input, select, textarea, a, [tabindex]):focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 3px;
+  }
+}
+
+@media (min-width: 761px) {
+  html[lang="ar"][dir="rtl"] :is(.topbar, .topbar-actions, .panel-header) { flex-direction: row; }
+}
+
+.login-language-toggle { position: absolute; top: 20px; inset-inline-end: 72px; }

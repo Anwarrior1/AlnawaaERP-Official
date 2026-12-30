@@ -31,8 +31,16 @@ function normalizeStatementTextScale(value = 1) {
   return Number.isFinite(scale) ? Math.min(1.4, Math.max(0.8, scale)) : 1;
 }
 
+/** @param {unknown} value */
+function formatStatementAmount(value) {
+  const match = /^(-?\d+)(?:\.(\d{1,3}))?$/.exec(String(value ?? 0));
+  if (!match) throw new Error("Invalid statement amount");
+  const whole = match[1].replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${whole}.${(match[2] ?? "").padEnd(3, "0")}`;
+}
+
 function buildCustomerStatementTemplateLayout(statement, settings = {}, measure, options = {}) {
-  const amount = (value) => Number(value || 0).toLocaleString("en-US", { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+  const amount = formatStatementAmount;
   const currency = settings.currency || "LYD";
   const textScale = normalizeStatementTextScale(options.textScale);
   const rowHeight = Math.ceil(ROW_HEIGHT * Math.max(1, textScale));
@@ -120,5 +128,5 @@ function buildCustomerStatementTemplateLayout(statement, settings = {}, measure,
   return { version: "approved-1-v1", image: IMAGE, page: A4, bounds: templateBounds(), templateUrl: "/assets/customer-statement-1.png", textScale, rowCapacity, pages };
 }
 
-return { buildCustomerStatementTemplateLayout, templateBounds, normalizeStatementTextScale, IMAGE };
+return { formatStatementAmount, buildCustomerStatementTemplateLayout, templateBounds, normalizeStatementTextScale, IMAGE };
 });

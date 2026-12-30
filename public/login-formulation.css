@@ -1,0 +1,220 @@
+/* Precision Formulation is scoped to the signed-out screen. */
+#loginScreen {
+  --formula-base: #f8f6ed;
+  --formula-ink: #172f35;
+  --formula-muted: #4a6366;
+  --formula-teal: #137872;
+  --formula-mint: #75bca7;
+  --formula-surface: #fffdf7;
+  --formula-input: #fffefb;
+  --formula-line: #7b9690;
+  --formula-edge: rgb(255 255 255 / .95);
+  --formula-shade: rgb(10 48 48 / .14);
+  --formula-error: #a23f31;
+  color-scheme: light;
+  padding: 60px 12px 28px;
+  padding-block-start: clamp(60px, 9vh, 100px);
+  padding-inline: clamp(12px, 4vw, 24px);
+  background: var(--formula-base);
+  color: var(--formula-ink);
+}
+body.theme-dark #loginScreen {
+  --formula-base: #08151e;
+  --formula-ink: #edf7f8;
+  --formula-muted: #b2c9ce;
+  --formula-teal: var(--primary);
+  --formula-mint: #85cdbb;
+  --formula-surface: #102630;
+  --formula-input: #0c1c25;
+  --formula-line: #53717b;
+  --formula-edge: rgb(167 224 222 / .31);
+  --formula-shade: rgb(0 5 11 / .55);
+  --formula-error: #ffa994;
+  color-scheme: dark;
+}
+#loginScreen::before {
+  background:
+    radial-gradient(ellipse at 13% 23%, color-mix(in srgb, var(--formula-teal) 19%, transparent), transparent 49%),
+    radial-gradient(ellipse at 85% 78%, color-mix(in srgb, var(--brand-coral) 13%, transparent), transparent 44%),
+    radial-gradient(ellipse at 66% 15%, color-mix(in srgb, var(--formula-mint) 13%, transparent), transparent 55%);
+}
+body.theme-dark #loginScreen::before {
+  background:
+    radial-gradient(ellipse at 15% 23%, color-mix(in srgb, var(--primary) 21%, transparent), transparent 49%),
+    radial-gradient(ellipse at 88% 77%, color-mix(in srgb, var(--brand-coral) 14%, transparent), transparent 45%),
+    linear-gradient(155deg, #0b2029, transparent 55%);
+}
+
+.formulation-field {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+.formulation-cluster {
+  position: absolute;
+  width: clamp(250px, 31vw, 490px);
+  height: auto;
+  color: var(--formula-teal);
+  opacity: .71;
+}
+.formulation-cluster-left { inset-inline-start: 3%; inset-block-start: 12%; }
+.formulation-cluster-right { inset-inline-end: 3%; inset-block-end: 8%; }
+.formulation-orbits, .formulation-bonds {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.05;
+}
+.formulation-orbits { opacity: .25; stroke-dasharray: 2 5; }
+.formulation-bonds { opacity: .51; }
+.formulation-teal { fill: var(--formula-teal); }
+.formulation-mint { fill: var(--formula-mint); }
+.formulation-coral { fill: var(--brand-coral); }
+.formulation-particles {
+  position: absolute;
+  inset: 7% 9%;
+  opacity: .48;
+  background:
+    radial-gradient(circle at 15% 70%, var(--formula-mint) 2px, transparent 3px),
+    radial-gradient(circle at 25% 12%, var(--brand-coral) 2px, transparent 3px),
+    radial-gradient(circle at 9% 34%, var(--formula-teal) 2px, transparent 3px),
+    radial-gradient(circle at 83% 17%, var(--formula-teal) 3px, transparent 4px),
+    radial-gradient(circle at 90% 35%, var(--brand-coral) 2px, transparent 3px),
+    radial-gradient(circle at 74% 90%, var(--formula-mint) 2px, transparent 3px),
+    radial-gradient(circle at 86% 72%, var(--formula-teal) 2px, transparent 3px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .formulation-cluster-left { animation: formulation-drift 17s ease-in-out infinite alternate; }
+  .formulation-cluster-right { animation: formulation-drift 21s 1s ease-in-out infinite alternate-reverse; }
+  .formulation-particles { animation: formulation-drift 24s ease-in-out infinite alternate; }
+}
+@keyframes formulation-drift {
+  from { transform: translate3d(-4px, 5px, 0) rotate(-2deg); }
+  to { transform: translate3d(13px, -11px, 0) rotate(2deg); }
+}
+
+#loginScreen .login-content {
+  position: relative;
+  width: min(440px, 100%);
+  padding: 22px;
+  border: 1px solid var(--formula-edge);
+  border-radius: var(--radius-lg, 26px);
+  background: linear-gradient(154deg,
+    color-mix(in srgb, var(--formula-surface) 91%, transparent),
+    color-mix(in srgb, var(--formula-surface) 98%, var(--formula-base)));
+  box-shadow: inset 0 1px var(--formula-edge), 0 24px 66px -21px var(--formula-shade);
+  gap: clamp(23px, 3.7vh, 32px);
+}
+#loginScreen .login-brand { gap: 12px; }
+#loginScreen .login-wordmark h1 { color: var(--formula-ink); }
+#loginScreen .login-wordmark p { color: var(--formula-muted); font-size: .91rem; }
+#loginScreen .login-wordmark::after {
+  content: "";
+  display: block;
+  width: 42px;
+  height: 2px;
+  margin: 13px auto 0;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--primary), var(--brand-coral));
+  opacity: .7;
+}
+#loginScreen .login-form { gap: 14px; }
+#loginScreen .login-field { position: relative; }
+#loginScreen .login-field input {
+  display: block;
+  width: 100%;
+  min-height: 58px;
+  padding: 22px 14px 7px;
+  border: 1px solid var(--formula-line);
+  border-radius: 12px;
+  background: var(--formula-input);
+  color: var(--formula-ink);
+  font-size: 16px;
+  transition: border-color 180ms ease-out, box-shadow 180ms ease-out;
+}
+#loginScreen .login-password-field input { padding-inline-end: 51px; }
+#loginScreen .login-field input:focus {
+  outline: none;
+  border-color: var(--formula-teal);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--formula-teal) 22%, transparent);
+}
+#loginScreen .login-field input:focus-visible {
+  outline: 2px solid var(--formula-teal);
+  outline-offset: 2px;
+}
+#loginScreen .login-field label {
+  position: absolute;
+  inset-inline-start: 14px;
+  inset-block-start: 19px;
+  display: block;
+  color: var(--formula-muted);
+  font-size: .92rem;
+  line-height: 1.25;
+  font-weight: 600;
+  pointer-events: none;
+  transform-origin: left top;
+  transition: transform 180ms var(--brand-ease-out), color 180ms ease-out;
+}
+[dir="rtl"] #loginScreen .login-field label { transform-origin: right top; }
+#loginScreen .login-field input:is(:focus,:not(:placeholder-shown)) + label {
+  transform: translateY(-11px) scale(.85);
+}
+#loginScreen .login-field input:autofill + label { transform: translateY(-11px) scale(.85); }
+#loginScreen .login-field input:focus + label { color: var(--formula-teal); }
+#loginScreen .login-icon-action { color: var(--formula-muted); }
+#loginScreen :is(.login-language-toggle,.login-theme-toggle) {
+  border: 1px solid var(--formula-line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--formula-surface) 85%, transparent);
+}
+#loginScreen .login-icon-action:hover { color: var(--formula-ink); }
+#loginScreen .login-form .button.primary {
+  position: relative;
+  min-height: 50px;
+  padding-inline: 40px;
+  border: 1px solid color-mix(in srgb, var(--primary) 65%, var(--formula-teal));
+  border-radius: 12px;
+  color: var(--brand-deep);
+  background: linear-gradient(115deg, #70d7cb, var(--primary));
+  box-shadow: 0 9px 20px -10px color-mix(in srgb, var(--primary) 70%, transparent);
+  transition: transform 165ms var(--brand-ease-out), box-shadow 165ms ease-out, background-color 165ms ease-out;
+}
+#loginScreen .login-form .button.primary:hover {
+  background: linear-gradient(115deg, #86e0d4, #2dc3bb);
+  transform: translateY(-1px);
+}
+#loginScreen .login-form .button.primary:active { transform: translateY(0); }
+#loginScreen .login-form .button.primary::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: 15px;
+  inset-block-start: calc(50% - 8px);
+  width: 16px;
+  height: 16px;
+  border: 2px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-block-start-color: currentColor;
+  border-radius: 50%;
+  visibility: hidden;
+}
+#loginScreen .login-form[aria-busy="true"] .button.primary::after {
+  visibility: visible;
+  animation: formulation-spin 750ms linear infinite;
+}
+@keyframes formulation-spin { to { transform: rotate(360deg); } }
+#loginScreen .login-error { color: var(--formula-error); }
+
+@media (min-width: 761px) {
+  #loginScreen .login-content { padding: 38px; }
+}
+@media (max-width: 760px) {
+  .formulation-cluster { width: 285px; opacity: .39; }
+  .formulation-cluster-left { inset-inline-start: -108px; inset-block-start: 4%; }
+  .formulation-cluster-right { inset-inline-end: -112px; inset-block-end: 2%; }
+  #loginScreen .login-content { max-width: 430px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #loginScreen .login-field :is(input,label), #loginScreen .login-form .button.primary { transition: none; }
+  #loginScreen .login-form .button.primary:hover { transform: none; }
+  #loginScreen .login-form[aria-busy="true"] .button.primary::after { animation: none; }
+}

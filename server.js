@@ -1,3 +1,12 @@
+const { classifyHistoricalImport, summarizeHistoricalImport, preparePostgresHistoricalImport } = require("./lib/historical-import");
+const { OPERATIONAL_COLLECTIONS, validateLegacySnapshot } = require("./lib/operational-snapshot");
+const { moneyNumber, roundMoney, sumMoney, multiplyMoney, unitMoney, requiredMillimes, amountNumber } = require("./lib/operational-money");
+const { writeAutomaticPosting } = require("./lib/automatic-posting-write");
+const { readAutomaticPosting } = require("./lib/automatic-posting-reports");
+const { runAutomaticPostingCycle } = require("./lib/automatic-posting-worker");
+const { writeAccountingControls } = require("./lib/accounting-controls-write");
+const { readAccountingControls } = require("./lib/accounting-controls-reports");
+const { assertAccountingRequest } = require("./lib/accounting-controls");
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -6,14 +15,46 @@ const { AsyncLocalStorage } = require("node:async_hooks");
 require("dotenv").config();
 
 const { getPrisma } = require("./lib/prisma");
+const { readAccountingSettings, writeAccountingSettings } = require("./lib/accounting-settings");
+const { readAccountingCalendar } = require("./lib/accounting-calendar");
+const { readLedgerAccounts, writeLedgerAccount } = require("./lib/ledger-accounts");
+const { readLedgerAccountCapabilities } = require("./lib/ledger-account-capabilities");
+const { accountErrorCode } = require("./lib/ledger-account-errors");
+const { readJournalEntries, writeJournalEntry } = require("./lib/journal-entries");
+const { readGeneralLedger, readGeneralLedgerAccounts, readTrialBalance } = require("./lib/accounting-reports");
+const { readReceivables } = require("./lib/receivables-reports");
+const { writeReceivable, readReceivableWorkflows } = require("./lib/receivables-write");
+const { readPayables } = require("./lib/payables-reports");
+const { writePayable, readPayableWorkflows } = require("./lib/payables-write");
+const { writeCashBank, writeCashSettlement } = require("./lib/cash-bank-write");
+const { readCashBank } = require("./lib/cash-bank-reports");
+const { writeSalesAccounting, writeSalesPayment } = require("./lib/sales-accounting-write");
+const { readSalesAccounting } = require("./lib/sales-accounting-reports");
+const { readSaleAttributionSelection, validateWarehouseLines } = require("./lib/sales-analytics-attribution");
+const { salesAnalyticsResponse } = require("./lib/sales-analytics-http");
+const SALES_ANALYTICS_ENABLED = process.env.ALNAWAA_ENABLE_SALES_ANALYTICS === "true";
+const { writePurchaseAccounting, writePurchasePayment } = require("./lib/purchase-accounting-write");
+const { readPurchaseAccounting } = require("./lib/purchase-accounting-reports");
+const { writeInventoryAccounting } = require("./lib/inventory-accounting-write");
+const { readInventoryAccounting } = require("./lib/inventory-accounting-reports");
+const { writeFixedAssets } = require("./lib/fixed-assets-write");
+const { readFixedAssets } = require("./lib/fixed-assets-reports");
+const { writeExpensesRevenue } = require("./lib/expenses-revenue-write");
+const { readExpensesRevenue } = require("./lib/expenses-revenue-reports");
+const { writeTaxCurrencies } = require("./lib/tax-currencies-write");
+const { readTaxCurrencies } = require("./lib/tax-currencies-reports");
+const { readFinancialStatements } = require("./lib/financial-statements-reports");
+const { writeFinancialStatements } = require("./lib/financial-statements-write");
 const { createPostgresStore } = require("./lib/postgres-store");
 const { calculateCustomerStatement } = require("./lib/customer-statement");
 const { renderCustomerStatementPdf, statementFilename } = require("./lib/customer-statement-pdf");
 const { buildCustomerStatementTemplateLayout } = require("./lib/customer-statement-template");
 const { calculateDashboardPeriodTotals } = require("./lib/dashboard-period-totals");
+const { readDashboard } = require("./lib/dashboard-read");
 const { validateReferences, findDuplicateTopLevelIds } = require("./lib/import-validation");
 const {
   MAX_COLLECTION_LENGTH,
+  isPlainObject,
   assertPlainObject,
   assertSafeJson,
   assertRecordId,
@@ -51,10 +92,22 @@ const SESSION_SIGNING_KEY = CONFIGURED_SESSION_SIGNING_KEY || crypto.randomBytes
 const MAX_REQUEST_BODY_BYTES = boundedEnvironmentNumber("ALNAWAA_MAX_REQUEST_BODY_BYTES", 1_000_000, 32_768, 2_000_000);
 const MAX_IMPORT_BODY_BYTES = boundedEnvironmentNumber("ALNAWAA_MAX_IMPORT_BODY_BYTES", 2_000_000, 32_768, 5_000_000);
 const MAX_BOOTSTRAP_RECORDS = boundedEnvironmentNumber("ALNAWAA_MAX_BOOTSTRAP_RECORDS", 5_000, 100, 10_000);
+/** @typedef {import("./lib/backend-contracts").ApiRequest} ApiRequest */
+/** @typedef {import("./lib/backend-contracts").JsonObject} JsonObject */
+/** @typedef {import("./lib/backend-contracts").OperationalUser} OperationalUser */
+/** @typedef {import("./lib/backend-contracts").JsonValue} JsonValue */
+/** @typedef {import("./lib/backend-contracts").ActiveSession} ActiveSession */
+/** @typedef {import("./lib/backend-contracts").SessionChanges} SessionChanges */
+/** @typedef {import("node:http").ServerResponse} ServerResponse */
+
+/** @type {Map<string, ActiveSession>} */
 const sessions = new Map();
 // Request-local state is used only to bind an idempotent HTTP response to the
 // exact PostgreSQL write that produced it.  It must never be global: concurrent
 // requests can be executing on different asynchronous call chains.
+/** @typedef {Awaited<ReturnType<typeof loadDatabase>>} OperationalState */
+/** @typedef {import("./lib/backend-contracts").PersistenceOptions} PersistenceOptions */
+/** @type {AsyncLocalStorage<import("./lib/backend-contracts").RequestContext<OperationalState>>} */
 const requestContextStorage = new AsyncLocalStorage();
 const apiRateLimiter = createRateLimiter({ windowMs: 60_000, max: 240 });
 const loginRateLimiter = createRateLimiter({ windowMs: 15 * 60_000, max: 12 });
@@ -62,9 +115,13 @@ const sensitiveRateLimiter = createRateLimiter({ windowMs: 60_000, max: 12 });
 let activeRequests = 0;
 let saveQueue = Promise.resolve();
 let mutationQueue = Promise.resolve();
+/** @type {{kind: "json"} | ReturnType<typeof createPostgresStore>} */
 let activeStorage = { kind: "json" };
+let historicalJsonReadOnly = false;
+/** @type {Awaited<ReturnType<typeof loadDatabase>>} */
 let persistedDb = null;
 
+/** @satisfies {Record<import("@prisma/client").UserRole, string[]>} */
 const permissionsByRole = {
   Admin: ["all"],
   Manager: [
@@ -90,6 +147,35 @@ const permissionsByRole = {
     "purchases",
     "viewAccounting",
     "manageAccounting",
+    "manageJournalDrafts",
+    "postJournals",
+    "createARDocuments",
+    "postARDocuments",
+    "allocateARPayments",
+    "createAPDocuments",
+    "postAPDocuments",
+    "allocateAPPayments",
+    "createCashBank",
+    "postCashBank",
+    "reconcileCashBank",
+    "createSalesAccounting",
+    "postSalesAccounting",
+    "createPurchaseAccounting",
+    "postPurchaseAccounting",
+    "adjustInventoryAccounting",
+    "postInventoryAccounting",
+    "viewFixedAssets",
+    "createFixedAssets",
+    "postFixedAssets",
+    "viewFinancialStatements",
+    "classifyFinancialCashFlows",
+    "createFinancialCloses",
+    "viewTaxCurrencies",
+    "createTaxCurrencies",
+    "postTaxCurrencies",
+    "viewExpensesRevenue",
+    "createExpensesRevenue",
+    "postExpensesRevenue",
     "viewExpenses",
     "manageExpenses",
     "viewBankAccounts",
@@ -135,6 +221,7 @@ const expenseCategories = [
   "Other expenses",
 ];
 
+/** @type {Partial<Record<string, string>>} */
 const mimeTypes = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -147,7 +234,37 @@ const mimeTypes = {
   ".jpeg": "image/jpeg",
 };
 
-let db = null;
+/** @typedef {{kind: "committed-read", snapshot: OperationalState} | {kind: "mutation-draft", snapshot: OperationalState}} OperationalRequestState */
+/** @type {AsyncLocalStorage<OperationalRequestState>} */
+const operationalSnapshot = new AsyncLocalStorage();
+
+/** @type {Promise<Awaited<ReturnType<typeof loadDatabase>>> | null} */
+let committedRefresh = null;
+
+function requestDatabase() {
+  return operationalSnapshot.getStore()?.snapshot ?? persistedDb;
+}
+
+/** @param {ReturnType<typeof createPostgresStore>} storage */
+async function reloadCommittedDatabase(storage) {
+  const snapshot = await storage.loadDatabase();
+  if (snapshot.settings.storageRevision >= persistedDb.settings.storageRevision) persistedDb = snapshot;
+  return persistedDb;
+}
+
+async function refreshCommittedDatabase(force = false) {
+  if (activeStorage.kind !== "postgres") return persistedDb;
+  const storage = activeStorage;
+  if (force) return reloadCommittedDatabase(storage);
+  const revision = await storage.getRevision();
+  if (revision <= persistedDb.settings.storageRevision) return persistedDb;
+  if (!committedRefresh) {
+    committedRefresh = reloadCommittedDatabase(storage).finally(() => { committedRefresh = null; });
+  }
+  const snapshot = await committedRefresh;
+  // A coalesced read may have started before our revision probe saw a peer commit.
+  return snapshot.settings.storageRevision >= revision ? snapshot : reloadCommittedDatabase(storage);
+}
 
 const server = http.createServer((request, response) => {
   applySecurityHeaders(request, response);
@@ -165,14 +282,25 @@ const server = http.createServer((request, response) => {
   };
   response.once("finish", release);
   response.once("close", release);
-  requestContextStorage.run({ request, response }, () => {
+  requestContextStorage.run({ request }, () => {
     handleRequest(request, response).catch((error) => {
       if (error.retryAfterSeconds) response.setHeader("Retry-After", String(error.retryAfterSeconds));
-      if (error.statusCode) {
-        sendJson(response, error.statusCode, { error: error.message, ...(error.code === "CSRF_TOKEN_INVALID" ? { code: error.code } : {}) });
+      if (!error.statusCode && /(?:Expense\/revenue|Tax\/currency) constraint:/.test(error.message)) {
+        sendJson(response, 409, { error: "Expense/payroll source conflicts with accounting ownership, immutable history or a concurrent accounting request. Reload and retry safely." });
         return;
       }
-      logError("request_failed", error, { method: request.method, path: request.url });
+      if (error.statusCode) {
+        const accountCode = ["POST", "PATCH", "DELETE"].includes(request.method ?? "")
+          && /^\/api\/ledger-accounts(?:\/[^/?]+)?(?:\?.*)?$/.test(request.url ?? "")
+          ? accountErrorCode(error) : undefined;
+        sendJson(response, error.statusCode, { error: error.message,
+          ...(error.code === "CSRF_TOKEN_INVALID" ? { code: error.code } : accountCode ? { code: accountCode } : {}) });
+        return;
+      }
+      const analyticsPath = request.url?.split("?", 1)[0];
+      if (analyticsPath === "/api/sales-analytics" || analyticsPath === "/api/sales-analytics/export") {
+        logError("sales_analytics_request_failed", new Error("Sales analytics unavailable"), { method: request.method, path: analyticsPath });
+      } else logError("request_failed", error, { method: request.method, path: request.url });
       sendJson(response, 500, { error: "Server error", detail: "The ERP server could not finish this request." });
     });
   });
@@ -184,6 +312,7 @@ server.keepAliveTimeout = 5_000;
 server.maxHeadersCount = 100;
 
 let fatalShutdownStarted = false;
+/** @param {string} event @param {unknown} error */
 function terminateAfterFatalError(event, error) {
   if (fatalShutdownStarted) return;
   fatalShutdownStarted = true;
@@ -203,15 +332,27 @@ startServer().catch((error) => {
 
 async function startServer() {
   validateRuntimeConfiguration();
-  db = await loadDatabase();
-  persistedDb = JSON.parse(JSON.stringify(db));
-  const rotatedAdminId = applyConfiguredAdminPassword(db);
-  if (rotatedAdminId) await saveDatabase(db, { sessionChanges: { revokeUserId: rotatedAdminId } });
-  ensureUsableAdmin(db);
+  const initial = await loadDatabase();
+  const rotatedAdminId = historicalJsonReadOnly ? null : applyConfiguredAdminPassword(initial);
+  persistedDb = initial;
+  if (rotatedAdminId) await saveDatabase(initial, { sessionChanges: { revokeUserId: rotatedAdminId } });
+  ensureUsableAdmin(persistedDb);
   server.listen(PORT, HOST, () => {
     const displayHost = HOST === "0.0.0.0" ? "localhost" : HOST;
     console.log(`AlnawaaERP Official is running at http://${displayHost}:${PORT}`);
     console.log(`Storage: ${activeStorage.kind}`);
+    if (activeStorage.kind === "postgres") {
+      const timer = setInterval(() => {
+        const work = async () => {
+          const result = await runAutomaticPostingCycle(getPrisma());
+          if (result.posted) await refreshCommittedDatabase(true);
+        };
+        const queued = mutationQueue.then(work, work);
+        mutationQueue = queued.catch(error => logError("automatic_accounting_cycle_failed", error));
+      }, 10000);
+      timer.unref();
+      server.once("close", () => clearInterval(timer));
+    }
   });
 }
 
@@ -228,39 +369,48 @@ function validateRuntimeConfiguration() {
   }
 }
 
+function requireRequestContext() {
+  const context = requestContextStorage.getStore();
+  if (!context) throw new Error("The API request is missing its persistence context.");
+  return context;
+}
+
+/** @param {ApiRequest} request @param {ServerResponse} response */
 async function handleRequest(request, response) {
-  const url = new URL(request.url, `http://${request.headers.host || "localhost"}`);
+  const url = new URL(request.url ?? "/", `http://${request.headers.host || "localhost"}`);
 
   if (url.pathname.startsWith("/api/")) {
-    if (!isStateChangingMethod(request.method)) {
+    enforceRateLimit(request, apiRateLimiter, "api");
+    if (url.pathname === "/api/health") {
       await handleApi(request, response, url);
       return;
     }
+    // Export is a GET with an audit write and must use the same writer queue.
+    if (!isStateChangingMethod(request.method) && !(request.method === "GET" && url.pathname === "/api/export")) {
+      const snapshot = await refreshCommittedDatabase();
+      await operationalSnapshot.run({ kind: "committed-read", snapshot }, () => handleApi(request, response, url));
+      return;
+    }
     const runMutation = async () => {
-      const previousDb = db ? JSON.parse(JSON.stringify(db)) : null;
-      try {
-        await handleApi(request, response, url);
-        const requestContext = requestContextStorage.getStore();
-        if (requestContext?.commitPromise) await requestContext.commitPromise;
-      } catch (error) {
-        if (error?.code === "IDEMPOTENCY_REPLAY") {
-          if (activeStorage.kind === "postgres") {
-            db = await activeStorage.loadDatabase();
-            persistedDb = JSON.parse(JSON.stringify(db));
-          } else if (previousDb) {
-            db = previousDb;
+      const base = await refreshCommittedDatabase();
+      const draft = JSON.parse(JSON.stringify(base));
+      const requestContext = requireRequestContext();
+      requestContext.persistenceBase = base;
+      await operationalSnapshot.run({ kind: "mutation-draft", snapshot: draft }, async () => {
+        try {
+          await handleApi(request, response, url);
+          if (requestContext?.commitPromise) await requestContext.commitPromise;
+        } catch (error) {
+          if (error instanceof Error && "code" in error && error.code === "IDEMPOTENCY_REPLAY"
+            && "responseCode" in error && typeof error.responseCode === "number" && "responseBody" in error) {
+            await refreshCommittedDatabase(true);
+            sendJsonDirect(response, error.responseCode, error.responseBody);
+            return;
           }
-          sendJsonDirect(response, error.responseCode, error.responseBody);
-          return;
+          if (error instanceof Error && "reloadDatabase" in error && error.reloadDatabase) await refreshCommittedDatabase(true);
+          throw error;
         }
-        if (error?.reloadDatabase && activeStorage.kind === "postgres") {
-          db = await activeStorage.loadDatabase();
-          persistedDb = JSON.parse(JSON.stringify(db));
-        } else if (previousDb) {
-          db = previousDb;
-        }
-        throw error;
-      }
+      });
     };
     const queued = mutationQueue.then(runMutation, runMutation);
     mutationQueue = queued.catch(() => {});
@@ -276,8 +426,8 @@ async function handleRequest(request, response) {
   serveStatic(url.pathname, response);
 }
 
+/** @param {ApiRequest} request @param {ServerResponse} response @param {URL} url */
 async function handleApi(request, response, url) {
-  enforceRateLimit(request, apiRateLimiter, "api");
   if (url.pathname === "/api/health") {
     sendJson(response, 200, { ok: true, name: "AlnawaaERP Official" });
     return;
@@ -287,7 +437,7 @@ async function handleApi(request, response, url) {
     enforceRateLimit(request, loginRateLimiter, "login");
     const body = await readJsonBody(request, { maxBytes: 32_768 });
     assertAllowedKeys(body, ["email", "password"]);
-    const user = db.users.find((item) => item.email.toLowerCase() === String(body.email || "").toLowerCase());
+    const user = requestDatabase().users.find((item) => item.email.toLowerCase() === String(body.email || "").toLowerCase());
     const credential = user || loginDummyCredential();
     const password = String(body.password || "");
     const validPassword = verifyPassword(password, credential);
@@ -296,10 +446,10 @@ async function handleApi(request, response, url) {
       return;
     }
 
-    if (needsPasswordUpgrade(user)) {
+    if (!historicalJsonReadOnly && needsPasswordUpgrade(user)) {
       setUserPassword(user, password);
       addAudit(user, "security:password-hash-upgrade", "Credential upgraded after successful login");
-      await saveDatabase(db);
+      await saveDatabase(requestDatabase());
     }
     loginRateLimiter.reset(rateLimitKey(request, "login"));
     const session = await createSession(user.id);
@@ -323,8 +473,40 @@ async function handleApi(request, response, url) {
     return;
   }
 
+  if (historicalJsonReadOnly && (isStateChangingMethod(request.method) || url.pathname === "/api/export")) {
+    throwError("Historical cost evidence requires read-only inspection", 409);
+  }
+
   if (url.pathname === "/api/me" && request.method === "GET") {
     sendJson(response, 200, { user: sanitizeUser(currentUser), csrfToken: currentSession.csrfToken });
+    return;
+  }
+
+  const dashboardRoute = url.pathname.match(/^\/api\/dashboard\/(layout|metrics|drill-down)$/);
+  if (dashboardRoute) {
+    if (request.method !== "GET") throwError("Method not allowed", 405);
+    requireFeature(currentUser, "dashboard");
+    const prisma = activeStorage.kind === "postgres" ? getPrisma() : null;
+    const result = await readDashboard(dashboardRoute[1], url.searchParams, {
+      source: requestDatabase(),
+      prisma,
+      user: currentUser,
+      organizationWide: hasOrganizationWideRecordAccess(currentUser),
+      canUseFeature: (feature) => canAccessFeature(currentUser, feature),
+      hasPermission: (permission) => hasPermission(currentUser, permission),
+      async canReadPosted(route) {
+        if (!prisma) return true;
+        try {
+          await assertAccountingRequest(prisma, currentUser, "GET", route);
+          return true;
+        } catch (error) {
+          if (error instanceof Error && "statusCode" in error && error.statusCode === 403) return false;
+          throw error;
+        }
+      },
+      readStatement: readFinancialStatements,
+    });
+    sendJson(response, 200, result);
     return;
   }
 
@@ -332,7 +514,7 @@ async function handleApi(request, response, url) {
     const body = await readJsonBody(request);
     const updatedUser = updateOwnAccount(currentUser, body);
     const nextSession = buildSession(updatedUser.id);
-    await saveDatabase(db, {
+    await saveDatabase(requestDatabase(), {
       sessionChanges: {
         revokeUserId: updatedUser.id,
         createSession: persistentSessionData(nextSession),
@@ -344,25 +526,27 @@ async function handleApi(request, response, url) {
     return;
   }
 
-  if (requiresIdempotency(request, url)) {
+  if (activeStorage.kind === "postgres") await assertAccountingRequest(getPrisma(), currentUser, request.method, url.pathname);
+
+  if (activeStorage.kind === "postgres" && isStateChangingMethod(request.method) && requiresIdempotency(url.pathname)) {
     const key = request.headers["idempotency-key"];
     if (typeof key !== "string" || !/^[A-Za-z0-9_-]{16,160}$/.test(key)) {
       throwError("A valid Idempotency-Key is required for this operation", 428);
     }
-    const requestContext = requestContextStorage.getStore();
-    requestContext.idempotency = {
-      userId: currentUser.id,
-      method: request.method,
-      path: url.pathname,
-      key,
-    };
+    const requestContext = requireRequestContext();
     // Parse once before routing, including legitimate bodyless writes. Keep the
     // tighter limits used by void/restore routes when sharing the parser promise.
     const maxBytes = url.pathname === "/api/import" ? MAX_IMPORT_BODY_BYTES
       : request.method === "DELETE" || url.pathname === "/api/reset" ? 32_768
       : MAX_REQUEST_BODY_BYTES;
     await readJsonBody(request, { maxBytes });
-    requestContext.idempotency.requestHash = canonicalRequestBodyHash(request);
+    requestContext.idempotency = {
+      userId: currentUser.id,
+      method: request.method,
+      path: url.pathname,
+      key,
+      requestHash: canonicalRequestBodyHash(request),
+    };
     // This is read-only. Reservation/completion still occur together with the
     // mutation in the serializable transaction. Routes reauthorize any replay.
     requestContext.replay = await activeStorage.findIdempotency({
@@ -372,11 +556,495 @@ async function handleApi(request, response, url) {
     });
   }
 
-  try {
+  if (url.pathname === "/api/automatic-posting" || url.pathname.startsWith("/api/automatic-posting/")) {
+    requireFeature(currentUser, "accounting");
+    requirePermission(currentUser, "viewAccounting");
+    if (activeStorage.kind !== "postgres") throwError("Automatic posting requires PostgreSQL", 503);
+    const base = "/api/automatic-posting", operation = url.pathname.match(/^\/api\/automatic-posting\/operations\/([^/]+)(?:\/(prepare))?$/), plan = url.pathname.match(/^\/api\/automatic-posting\/plans\/([^/]+)\/(approve|void|reverse|execute)$/), policy = url.pathname.match(/^\/api\/automatic-posting\/policies\/([^/]+)\/(activate|void)$/);
+    if (request.method === "GET") {
+      for (const key of url.searchParams.keys()) if (url.searchParams.getAll(key).length > 1) throwError("Duplicate automatic posting filter", 400);
+      const kind = operation && !operation[2] ? "operation" : ({ [base]: "status", [`${base}/policies`]: "policies", [`${base}/operations`]: "operations", [`${base}/legacy-review`]: "legacy-review", [`${base}/reconciliation`]: "reconciliation" })[url.pathname];
+      if (!kind) throwError("Unknown automatic posting report", 404);
+      const query = Object.fromEntries(url.searchParams); if (query.kind || query.operationId) throwError("Use the canonical report route", 400);
+      sendJson(response, 200, await readAutomaticPosting(getPrisma(), currentUser, { ...query, kind, ...(operation ? { operationId: decodeRecordId(operation[1], "Canonical operation id") } : {}) }));
+    } else {
+      if (request.method !== "POST") throwError("Unsupported automatic posting operation", 405);
+      const action = url.pathname === `${base}/policies` ? "propose-policy" : policy ? `${policy[2] === "activate" ? "activate" : "void"}-policy` : operation?.[2] ? "prepare" : plan?.[2];
+      if (!action) throwError("Unknown automatic posting operation", 405);
+      const id = action === "propose-policy" ? undefined : policy ? decodeRecordId(policy[1], "Policy id") : operation ? decodeRecordId(operation[1], "Canonical operation id") : decodeRecordId(plan[1], "Canonical plan id");
+      const input = await readJsonBody(request);
+      authorizeReturnAttribution(input, currentUser, action === "prepare");
+      const result = await writeAutomaticPosting(getPrisma(), action, input, currentUser, requireRequestContext().idempotency, id);
+      sendJson(response, result.statusCode, result.body);
+    }
+    return;
+  }
+
+  if (url.pathname === "/api/accounting-controls" || url.pathname.startsWith("/api/accounting-controls/")) {
+    requireFeature(currentUser, "accounting");
+    requirePermission(currentUser, request.method === "GET" ? "viewAccounting" : "all");
+    if (activeStorage.kind !== "postgres") throwError("Accounting controls require PostgreSQL", 503);
+    if (request.method === "GET" && url.pathname === "/api/accounting-controls") {
+      for (const key of url.searchParams.keys()) if (url.searchParams.getAll(key).length > 1) throwError("Duplicate control filter", 400);
+      sendJson(response, 200, await readAccountingControls(getPrisma(), currentUser, Object.fromEntries(url.searchParams)));
+    } else {
+      const match = url.pathname.match(/^\/api\/accounting-controls\/(policies|journal-approvals|reversals|reopenings)(?:\/([^/]+)\/(activate|approve|execute|apply|void))?$/);
+      if (request.method !== "POST" || !match) throwError("Unsupported accounting control route", 405);
+      const noun = { policies: "policy", "journal-approvals": "journal-approval", reversals: "reversal", reopenings: "reopen" }[match[1]];
+      const action = match[3] ? `${match[3]}-${noun}` : { policy: "propose-policy", "journal-approval": "approve-journal", reversal: "request-reversal", reopen: "request-reopen" }[noun];
+      const result = await writeAccountingControls(getPrisma(), action, await readJsonBody(request), currentUser, requireRequestContext().idempotency, match[2] ? decodeRecordId(match[2], "Control request id") : undefined);
+      sendJson(response, result.statusCode, result.body);
+    }
+    return;
+  }
+
+  if (url.pathname === "/api/receivables" || url.pathname.startsWith("/api/receivables/")) {
+    requireFeature(currentUser, "accounting");
+    requirePermission(currentUser, "viewAccounting");
+    if (activeStorage.kind !== "postgres") throwError("Receivables accounting requires PostgreSQL", 503);
+    const workflow = url.pathname.match(/^\/api\/receivables\/workflows(?:\/([^/]+)(?:\/(approve|post|void))?)?$/);
+    if (request.method === "GET" && workflow && !workflow[2]) {
+      const cursor = url.searchParams.get("cursor");
+      if ([...url.searchParams.keys()].some(key => key !== "cursor") || url.searchParams.getAll("cursor").length > 1) throwError("Unsupported workflow filter", 400);
+      sendJson(response, 200, await readReceivableWorkflows(getPrisma(), workflow[1] ? decodeRecordId(workflow[1], "AR workflow id") : undefined, cursor || undefined));
+      return;
+    }
+    if (request.method !== "GET") {
+      const create = url.pathname.match(/^\/api\/receivables\/(invoices|receipts|credit-notes|adjustments)$/);
+      const reverse = url.pathname.match(/^\/api\/receivables\/documents\/([^/]+)\/reverse$/);
+      let action = request.method === "PUT" && url.pathname === "/api/receivables/configuration" ? "configure"
+        : request.method === "POST" && create ? "create" : request.method === "POST" && workflow?.[1] && workflow[2] ? workflow[2]
+        : request.method === "POST" && url.pathname === "/api/receivables/allocations" ? "allocate"
+        : request.method === "POST" && url.pathname === "/api/receivables/references" ? "adopt" : request.method === "POST" && reverse ? "reverse" : "";
+      if (!action) throwError("Unsupported AR write operation", 405);
+      requirePermission(currentUser, ({ configure: "configureAR", create: "createARDocuments", approve: "approveARDocuments", post: "postARDocuments", void: "reverseARDocuments", reverse: "reverseARDocuments", allocate: "allocateARPayments", adopt: "approveARDocuments" })[action]);
+      const body = { ...await readJsonBody(request) };
+      let kind;
+      if (create) {
+        kind = ({ invoices: "invoice", receipts: "payment", "credit-notes": "credit-note" })[create[1]];
+        if (create[1] === "adjustments") {
+          if (body.kind !== "debit-adjustment" && body.kind !== "credit-adjustment") throwError("Adjustment kind must be debit-adjustment or credit-adjustment", 400);
+          kind = body.kind; delete body.kind;
+        }
+      }
+      const id = reverse ? decodeRecordId(reverse[1], "AR document id") : workflow?.[1] ? decodeRecordId(workflow[1], "AR workflow id") : undefined;
+      const result = await writeReceivable(getPrisma(), action, body, currentUser, requireRequestContext().idempotency, id, kind);
+      sendJson(response, result.statusCode, result.body);
+      return;
+    }
+    if (activeStorage.kind !== "postgres") throwError("Receivables accounting requires PostgreSQL", 503);
+    for (const key of url.searchParams.keys()) if (url.searchParams.getAll(key).length > 1) throwError("Duplicate AR filter", 400);
+    const match = url.pathname.match(/^\/api\/receivables\/(configuration|aging|legacy|reconciliation)$/);
+    const statement = url.pathname.match(/^\/api\/receivables\/customers\/([^/]+)\/statement$/);
+    const source = url.pathname.match(/^\/api\/receivables\/sources\/([^/]+)\/([^/]+)$/);
+    if (!match && !statement && !source) throwError("Unknown receivables report", 404);
+    let sourceId;
+    if (source) { try { sourceId = decodeURIComponent(source[2]); } catch { throwError("Invalid source id", 400); } }
+    sendJson(response, 200, await readReceivables(getPrisma(), match ? match[1] : statement ? "statement" : "source",
+      Object.fromEntries(url.searchParams), statement ? decodeRecordId(statement[1], "Customer id") : sourceId, source?.[1]));
+    return;
+  }
+
+  if (url.pathname === "/api/payables" || url.pathname.startsWith("/api/payables/")) {
+    requireFeature(currentUser, "accounting");
+    requirePermission(currentUser, "viewAccounting");
+    if (activeStorage.kind !== "postgres") throwError("Payables accounting requires PostgreSQL", 503);
+    const workflow = url.pathname.match(/^\/api\/payables\/workflows(?:\/([^/]+)(?:\/(approve|post|void))?)?$/);
+    if (request.method === "GET" && workflow && !workflow[2]) {
+      const cursor = url.searchParams.get("cursor");
+      if ([...url.searchParams.keys()].some(key => key !== "cursor") || url.searchParams.getAll("cursor").length > 1) throwError("Unsupported workflow filter", 400);
+      sendJson(response, 200, await readPayableWorkflows(getPrisma(), workflow[1] ? decodeRecordId(workflow[1], "AP workflow id") : undefined, cursor || undefined));
+      return;
+    }
+    if (request.method !== "GET") {
+      const create = url.pathname.match(/^\/api\/payables\/(invoices|payments|debit-notes|adjustments)$/);
+      const reverse = url.pathname.match(/^\/api\/payables\/documents\/([^/]+)\/reverse$/);
+      let action = request.method === "PUT" && url.pathname === "/api/payables/configuration" ? "configure"
+        : request.method === "POST" && create ? "create" : request.method === "POST" && workflow?.[1] && workflow[2] ? workflow[2]
+        : request.method === "POST" && url.pathname === "/api/payables/allocations" ? "allocate"
+        : request.method === "POST" && url.pathname === "/api/payables/references" ? "adopt" : request.method === "POST" && reverse ? "reverse" : "";
+      if (!action) throwError("Unsupported AP write operation", 405);
+      requirePermission(currentUser, ({ configure: "configureAP", create: "createAPDocuments", approve: "approveAPDocuments", post: "postAPDocuments", void: "reverseAPDocuments", reverse: "reverseAPDocuments", allocate: "allocateAPPayments", adopt: "approveAPDocuments" })[action]);
+      const body = { ...await readJsonBody(request) };
+      let kind;
+      if (create) {
+        kind = ({ invoices: "invoice", payments: "payment", "debit-notes": "debit-note" })[create[1]];
+        if (create[1] === "adjustments") {
+          if (body.kind !== "credit-adjustment" && body.kind !== "debit-adjustment") throwError("Adjustment kind must be credit-adjustment or debit-adjustment", 400);
+          kind = body.kind; delete body.kind;
+        }
+      }
+      const id = reverse ? decodeRecordId(reverse[1], "AP document id") : workflow?.[1] ? decodeRecordId(workflow[1], "AP workflow id") : undefined;
+      const result = await writePayable(getPrisma(), action, body, currentUser, requireRequestContext().idempotency, id, kind);
+      sendJson(response, result.statusCode, result.body);
+      return;
+    }
+    if (activeStorage.kind !== "postgres") throwError("Payables accounting requires PostgreSQL", 503);
+    for (const key of url.searchParams.keys()) if (url.searchParams.getAll(key).length > 1) throwError("Duplicate AP filter", 400);
+    const match = url.pathname.match(/^\/api\/payables\/(configuration|aging|legacy|reconciliation)$/);
+    const statement = url.pathname.match(/^\/api\/payables\/suppliers\/([^/]+)\/statement$/);
+    const source = url.pathname.match(/^\/api\/payables\/sources\/([^/]+)\/([^/]+)$/);
+    if (!match && !statement && !source) throwError("Unknown payables report", 404);
+    let sourceId;
+    if (source) { try { sourceId = decodeURIComponent(source[2]); } catch { throwError("Invalid source id", 400); } }
+    sendJson(response, 200, await readPayables(getPrisma(), match ? match[1] : statement ? "statement" : "source",
+      Object.fromEntries(url.searchParams), statement ? decodeRecordId(statement[1], "Supplier id") : sourceId, source?.[1]));
+    return;
+  }
+
+  if (url.pathname === "/api/cash-bank" || url.pathname.startsWith("/api/cash-bank/")) {
+    requireFeature(currentUser, "accounting");
+    requirePermission(currentUser, "viewAccounting");
+    requirePermission(currentUser, "viewBankAccounts");
+    if (activeStorage.kind !== "postgres") throwError("Cash/bank accounting requires PostgreSQL", 503);
+    const base = "/api/cash-bank";
+    const movement = url.pathname.match(/^\/api\/cash-bank\/movements\/([^/]+)(?:\/(approve|post|void))?$/);
+    const reconciliation = url.pathname.match(/^\/api\/cash-bank\/reconciliations\/([^/]+)(?:\/(matches|complete|void))?$/);
+    const reverse = url.pathname.match(/^\/api\/cash-bank\/journals\/([^/]+)\/reverse$/);
+    const settlement = url.pathname.match(/^\/api\/cash-bank\/(customer-receipts|supplier-payments)(?:\/([^/]+)\/(approve|post|void))?$/);
+    if (request.method !== "GET") {
+      if (request.method !== "POST") throwError("Unsupported cash/bank operation", 405);
+      const action = settlement ? settlement[3] || "create" : url.pathname === `${base}/mappings` ? "mapping" : url.pathname === `${base}/movements` ? "create"
+        : movement?.[2] || (reverse ? "reverse" : url.pathname === `${base}/reconciliations` ? "create-reconciliation" : reconciliation?.[2] ? ({ matches: "match", complete: "complete-reconciliation", void: "void-reconciliation" })[reconciliation[2]] : "");
+      const permission = ({ mapping: "configureCashBank", create: "createCashBank", approve: "approveCashBank", post: "postCashBank", void: "reverseCashBank", reverse: "reverseCashBank", "create-reconciliation": "reconcileCashBank", match: "reconcileCashBank", "complete-reconciliation": "approveBankReconciliation", "void-reconciliation": "reverseCashBank" })[action];
+      if (!permission) throwError("Unsupported cash/bank operation", 405);
+      requirePermission(currentUser, permission);
+      const body = { ...await readJsonBody(request) };
+      let result;
+      if (settlement) {
+        const side = settlement[1] === "customer-receipts" ? "customer" : "supplier";
+        const suffix = side === "customer" ? "ARDocuments" : "APDocuments";
+        requirePermission(currentUser, ({ create: "create", approve: "approve", post: "post", void: "reverse" })[action] + suffix);
+        result = await writeCashSettlement(getPrisma(), side, action, body, currentUser, requireRequestContext().idempotency, settlement[2] ? decodeRecordId(settlement[2], "Settlement id") : undefined);
+      } else {
+        const rawId = movement?.[1] || reconciliation?.[1] || reverse?.[1];
+        result = await writeCashBank(getPrisma(), action, body, currentUser, requireRequestContext().idempotency, rawId ? decodeRecordId(rawId, "Cash/bank record id") : undefined);
+      }
+      sendJson(response, result.statusCode, result.body);
+      return;
+    }
+    for (const key of url.searchParams.keys()) if (url.searchParams.getAll(key).length > 1) throwError("Duplicate cash/bank filter", 400);
+    const account = url.pathname.match(/^\/api\/cash-bank\/accounts\/([^/]+)\/(ledger|unreconciled)$/);
+    const source = url.pathname.match(/^\/api\/cash-bank\/sources\/([^/]+)\/([^/]+)$/);
+    const action = url.pathname === `${base}/mappings` ? "mappings" : url.pathname === `${base}/movements` ? "movements" : movement && !movement[2] ? "movement"
+      : url.pathname === `${base}/reconciliations` ? "reconciliations" : reconciliation && !reconciliation[2] ? "reconciliation" : account?.[2] || (source ? "source" : "");
+    if (!action) throwError("Unknown cash/bank report", 404);
+    let id = movement?.[1] || reconciliation?.[1] || account?.[1] || source?.[2];
+    if (id) { try { id = source ? decodeURIComponent(id) : decodeRecordId(id, "Cash/bank record id"); } catch { throwError("Invalid cash/bank record id", 400); } }
+    sendJson(response, 200, await readCashBank(getPrisma(), action, Object.fromEntries(url.searchParams), id, source?.[1]));
+    return;
+  }
+
+  if (url.pathname === "/api/sales-analytics" || url.pathname === "/api/sales-analytics/export") {
+    if (request.method !== "GET") throwError("Method not allowed", 405);
+    if (!SALES_ANALYTICS_ENABLED || activeStorage.kind !== "postgres") throwError("Sales analytics unavailable", 404);
+    for (const feature of ["sales", "reports", "accounting"]) requireFeature(currentUser, feature);
+    if (!["Admin", "Manager"].includes(currentUser.role)) throwError("Sales analytics access denied", 403);
+    const result = await salesAnalyticsResponse(getPrisma(), url.searchParams, {
+      userId: currentUser.id, tokenHash: sessionTokenHash(currentSession.token), exporting: url.pathname.endsWith("/export"),
+    });
+    if (!result.contentType) sendJson(response, 200, result.body);
+    else {
+      response.writeHead(200, {
+        "Content-Type": result.contentType, "Content-Disposition": `attachment; filename="${result.filename}"`,
+        "Content-Length": result.body.length, "Cache-Control": "no-store",
+      });
+      response.end(result.body);
+    }
+    return;
+  }
+
+  if (url.pathname === "/api/sales-accounting" || url.pathname.startsWith("/api/sales-accounting/")) {
+    requireFeature(currentUser, "accounting");
+    requirePermission(currentUser, "viewAccounting");
+    if (activeStorage.kind !== "postgres") throwError("Sales accounting requires PostgreSQL", 503);
+    const base = "/api/sales-accounting";
+    const workflow = url.pathname.match(/^\/api\/sales-accounting\/workflows\/([^/]+)(?:\/(approve|post|void|reverse))?$/);
+    const invoice = url.pathname.match(/^\/api\/sales-accounting\/invoices\/([^/]+)(?:\/(payments))?$/);
+    const payment = url.pathname.match(/^\/api\/sales-accounting\/payments\/([^/]+)\/(approve|post|void|reverse)$/);
+    if (request.method !== "GET") {
+      const create = url.pathname.match(/^\/api\/sales-accounting\/(invoices|returns|credit-notes)$/);
+      const action = request.method === "PUT" && url.pathname === `${base}/configuration` ? "configure" : request.method === "POST" ? workflow?.[2] || payment?.[2] || (create || invoice?.[2] ? "create" : "") : "";
+      const permission = ({ configure: "configureSalesAccounting", create: "createSalesAccounting", approve: "approveSalesAccounting", post: "postSalesAccounting", void: "voidSalesAccounting", reverse: "reverseSalesAccounting" })[action];
+      if (!permission) throwError("Unsupported sales accounting operation", 405);
+      requirePermission(currentUser, permission);
+      const body = { ...await readJsonBody(request) };
+      let result;
+      if (payment || invoice?.[2]) {
+        requirePermission(currentUser, ({ create: "createARDocuments", approve: "approveARDocuments", post: "postARDocuments", void: "reverseARDocuments", reverse: "reverseARDocuments" })[action]);
+        requirePermission(currentUser, ({ create: "createCashBank", approve: "approveCashBank", post: "postCashBank", void: "reverseCashBank", reverse: "reverseCashBank" })[action]);
+        result = await writeSalesPayment(getPrisma(), action, body, currentUser, requireRequestContext().idempotency, decodeRecordId(payment?.[1] || invoice[1], "Sales payment/invoice id"));
+      } else {
+        const kind = create ? ({ invoices: "invoice", returns: "return", "credit-notes": "credit-note" })[create[1]] : undefined;
+        result = await writeSalesAccounting(getPrisma(), action, body, currentUser, requireRequestContext().idempotency, workflow ? decodeRecordId(workflow[1], "Sales workflow id") : undefined, kind);
+      }
+      sendJson(response, result.statusCode, result.body);
+      return;
+    }
+    for (const key of url.searchParams.keys()) if (url.searchParams.getAll(key).length > 1) throwError("Duplicate sales accounting filter", 400);
+    const action = url.pathname === `${base}/configuration` ? "configuration" : url.pathname === `${base}/workflows` ? "workflows" : url.pathname === `${base}/reconciliation` ? "reconciliation" : workflow && !workflow[2] ? "workflow" : invoice && !invoice[2] ? "invoice" : "";
+    if (!action) throwError("Unknown sales accounting report", 404);
+    sendJson(response, 200, await readSalesAccounting(getPrisma(), action, Object.fromEntries(url.searchParams), workflow ? decodeRecordId(workflow[1], "Sales workflow id") : invoice ? decodeRecordId(invoice[1], "Sales invoice id") : undefined));
+    return;
+  }
+
+  if (url.pathname === "/api/purchase-accounting" || url.pathname.startsWith("/api/purchase-accounting/")) {
+    requireFeature(currentUser, "accounting");
+    requirePermission(currentUser, "viewAccounting");
+    if (activeStorage.kind !== "postgres") throwError("Purchase accounting requires PostgreSQL", 503);
+    const base = "/api/purchase-accounting";
+    const workflow = url.pathname.match(/^\/api\/purchase-accounting\/workflows\/([^/]+)(?:\/(approve|post|void|reverse))?$/);
+    const invoice = url.pathname.match(/^\/api\/purchase-accounting\/invoices\/([^/]+)(?:\/(payments))?$/);
+    const payment = url.pathname.match(/^\/api\/purchase-accounting\/payments\/([^/]+)\/(approve|post|void|reverse)$/);
+    if (request.method !== "GET") {
+      const create = url.pathname.match(/^\/api\/purchase-accounting\/(invoices|returns|debit-notes)$/);
+      const action = request.method === "PUT" && url.pathname === `${base}/configuration` ? "configure" : request.method === "POST" ? workflow?.[2] || payment?.[2] || (create || invoice?.[2] ? "create" : "") : "";
+      const permission = ({ configure: "configurePurchaseAccounting", create: "createPurchaseAccounting", approve: "approvePurchaseAccounting", post: "postPurchaseAccounting", void: "voidPurchaseAccounting", reverse: "reversePurchaseAccounting" })[action];
+      if (!permission) throwError("Unsupported purchase accounting operation", 405);
+      requirePermission(currentUser, permission);
+      const body = { ...await readJsonBody(request) };
+      let result;
+      if (payment || invoice?.[2]) {
+        requirePermission(currentUser, ({ create: "createAPDocuments", approve: "approveAPDocuments", post: "postAPDocuments", void: "reverseAPDocuments", reverse: "reverseAPDocuments" })[action]);
+        requirePermission(currentUser, ({ create: "createCashBank", approve: "approveCashBank", post: "postCashBank", void: "reverseCashBank", reverse: "reverseCashBank" })[action]);
+        result = await writePurchasePayment(getPrisma(), action, body, currentUser, requireRequestContext().idempotency, decodeRecordId(payment?.[1] || invoice[1], "Purchase payment/invoice id"));
+      } else {
+        const kind = create ? ({ invoices: "invoice", returns: "return", "debit-notes": "debit-note" })[create[1]] : undefined;
+        result = await writePurchaseAccounting(getPrisma(), action, body, currentUser, requireRequestContext().idempotency, workflow ? decodeRecordId(workflow[1], "Purchase workflow id") : undefined, kind);
+      }
+      sendJson(response, result.statusCode, result.body);
+      return;
+    }
+    for (const key of url.searchParams.keys()) if (url.searchParams.getAll(key).length > 1) throwError("Duplicate purchase accounting filter", 400);
+    const action = url.pathname === `${base}/configuration` ? "configuration" : url.pathname === `${base}/workflows` ? "workflows" : url.pathname === `${base}/reconciliation` ? "reconciliation" : workflow && !workflow[2] ? "workflow" : invoice && !invoice[2] ? "invoice" : "";
+    if (!action) throwError("Unknown purchase accounting report", 404);
+    sendJson(response, 200, await readPurchaseAccounting(getPrisma(), action, Object.fromEntries(url.searchParams), workflow ? decodeRecordId(workflow[1], "Purchase workflow id") : invoice ? decodeRecordId(invoice[1], "Purchase invoice id") : undefined));
+    return;
+  }
+
+  if (url.pathname === "/api/inventory-accounting" || url.pathname.startsWith("/api/inventory-accounting/")) {
+    requireFeature(currentUser, "accounting");
+    requirePermission(currentUser, "viewAccounting");
+    if (activeStorage.kind !== "postgres") throwError("Inventory accounting requires PostgreSQL", 503);
+    const base = "/api/inventory-accounting";
+    const workflow = url.pathname.match(/^\/api\/inventory-accounting\/workflows\/([^/]+)(?:\/(approve|post|void|reverse))?$/);
+    if (request.method !== "GET") {
+      const action = request.method === "PUT" && url.pathname === `${base}/configuration` ? "configure" : request.method === "POST" ? workflow?.[2] || (url.pathname === `${base}/movements` ? "create" : "") : "";
+      const permission = ({ configure: "configureInventoryAccounting", create: "adjustInventoryAccounting", approve: "approveInventoryAccounting", post: "postInventoryAccounting", void: "voidInventoryAccounting", reverse: "reverseInventoryAccounting" })[action];
+      if (!permission) throwError("Unsupported inventory accounting operation", 405);
+      requirePermission(currentUser, permission);
+      const input = await readJsonBody(request);
+      authorizeReturnAttribution(input, currentUser, action === "post");
+      const result = await writeInventoryAccounting(getPrisma(), action, input, currentUser, requireRequestContext().idempotency, workflow ? decodeRecordId(workflow[1], "Inventory workflow id") : undefined);
+      // Physical inventory writes share storageRevision with operational persistence.
+      // Refresh this worker so its next operational write cannot reuse stale stock.
+      if (["post", "reverse"].includes(action)) await refreshCommittedDatabase(true);
+      sendJson(response, result.statusCode, result.body);
+      return;
+    }
+    for (const key of url.searchParams.keys()) if (url.searchParams.getAll(key).length > 1) throwError("Duplicate inventory accounting filter", 400);
+    const action = workflow && !workflow[2] ? "workflow" : ({ [`${base}/configuration`]: "configuration", [`${base}/workflows`]: "workflows", [`${base}/ledger`]: "ledger", [`${base}/valuation`]: "valuation", [`${base}/reconciliation`]: "reconciliation", [`${base}/stock-events`]: "stock-events" })[url.pathname];
+    if (!action) throwError("Unknown inventory accounting report", 404);
+    sendJson(response, 200, await readInventoryAccounting(getPrisma(), action, Object.fromEntries(url.searchParams), workflow ? decodeRecordId(workflow[1], "Inventory workflow id") : undefined));
+    return;
+  }
+
+  if (url.pathname === "/api/financial-statements" || url.pathname.startsWith("/api/financial-statements/")) {
+    requireFeature(currentUser, "accounting");
+    requirePermission(currentUser, "viewAccounting");
+    requirePermission(currentUser, "viewFinancialStatements");
+    if (activeStorage.kind !== "postgres") throwError("Financial statements require PostgreSQL", 503);
+    const base = "/api/financial-statements";
+    const classification = url.pathname.match(/^\/api\/financial-statements\/cash-classifications\/([^/]+)(?:\/(approve|void))?$/);
+    const close = url.pathname.match(/^\/api\/financial-statements\/closes\/([^/]+)(?:\/(approve|seal|void))?$/);
+    if (request.method !== "GET") {
+      const action = request.method === "PUT" && url.pathname === `${base}/configuration` ? "configure" : request.method === "POST" ? classification?.[2] ? `${classification[2]}-classification` : close?.[2] ? `${close[2]}-close` : ({ [`${base}/cash-classifications`]: "classify", [`${base}/closes`]: "create-close" })[url.pathname] : null;
+      const permission = ({ configure: "configureFinancialStatements", classify: "classifyFinancialCashFlows", "create-close": "createFinancialCloses", "approve-classification": "approveFinancialCashFlows", "void-classification": "voidFinancialCashFlows", "approve-close": "approveFinancialCloses", "seal-close": "sealFinancialPeriods", "void-close": "voidFinancialCloses" })[action];
+      if (!permission) throwError("Unsupported financial statement operation", 405);
+      requirePermission(currentUser, permission);
+      const id = classification ? decodeRecordId(classification[1], "Cash classification id") : close ? decodeRecordId(close[1], "Period close id") : undefined;
+      const result = await writeFinancialStatements(getPrisma(), action, await readJsonBody(request), currentUser, requireRequestContext().idempotency, id);
+      sendJson(response, result.statusCode, result.body);
+      return;
+    }
+    for (const key of url.searchParams.keys()) if (url.searchParams.getAll(key).length > 1) throwError("Duplicate financial statement filter", 400);
+    const action = classification && !classification[2] ? "classification" : close && !close[2] ? "close" : ({ [base]: "configuration", [`${base}/configuration`]: "configuration", [`${base}/income-statement`]: "income-statement", [`${base}/profit-loss`]: "income-statement", [`${base}/balance-sheet`]: "balance-sheet", [`${base}/cash-flow`]: "cash-flow", [`${base}/earnings-review`]: "earnings-review", [`${base}/trial-balance`]: "trial-balance", [`${base}/general-ledger`]: "general-ledger", [`${base}/reconciliation`]: "reconciliation", [`${base}/cash-classifications`]: "classifications", [`${base}/closes`]: "closes" })[url.pathname];
+    if (!action) throwError("Unknown financial statement report", 404);
+    sendJson(response, 200, await readFinancialStatements(getPrisma(), action, Object.fromEntries(url.searchParams), classification ? decodeRecordId(classification[1], "Cash classification id") : close ? decodeRecordId(close[1], "Period close id") : undefined, currentUser));
+    return;
+  }
+
+  if (url.pathname === "/api/tax-currencies" || url.pathname.startsWith("/api/tax-currencies/")) {
+    requireFeature(currentUser, "accounting");
+    requirePermission(currentUser, "viewAccounting");
+    requirePermission(currentUser, "viewTaxCurrencies");
+    if (activeStorage.kind !== "postgres") throwError("Tax/currency accounting requires PostgreSQL", 503);
+    const base = "/api/tax-currencies";
+    const workflow = url.pathname.match(/^\/api\/tax-currencies\/workflows\/([^/]+)(?:\/(approve|post|void|reverse))?$/);
+    const document = url.pathname.match(/^\/api\/tax-currencies\/documents\/([^/]+)(?:\/(events|void))?$/);
+    if (request.method !== "GET") {
+      const action = request.method === "PUT" && url.pathname === `${base}/configuration` ? "configure" : request.method === "POST" ? workflow?.[2] || (document?.[2] === "void" ? "cancel-document" : ({ [`${base}/currencies`]: "currency", [`${base}/exchange-rates`]: "exchange-rate", [`${base}/tax-codes`]: "tax-code", [`${base}/tax-rates`]: "tax-rate", [`${base}/documents`]: "register", [`${base}/workflows`]: "create" })[url.pathname]) : null;
+      const permission = ({ configure: "configureTaxCurrencies", currency: "configureTaxCurrencies", "exchange-rate": "configureTaxCurrencies", "tax-code": "configureTaxCurrencies", "tax-rate": "configureTaxCurrencies", register: "createTaxCurrencies", create: "createTaxCurrencies", approve: "approveTaxCurrencies", post: "postTaxCurrencies", void: "voidTaxCurrencies", "cancel-document": "voidTaxCurrencies", reverse: "reverseTaxCurrencies" })[action];
+      if (!permission) throwError("Unsupported tax/currency operation", 405);
+      requirePermission(currentUser, permission);
+      const result = await writeTaxCurrencies(getPrisma(), action, await readJsonBody(request), currentUser, requireRequestContext().idempotency, workflow ? decodeRecordId(workflow[1], "Tax/currency workflow id") : document ? decodeRecordId(document[1], "Tax document id") : undefined);
+      sendJson(response, result.statusCode, result.body);
+      return;
+    }
+    for (const key of url.searchParams.keys()) if (url.searchParams.getAll(key).length > 1) throwError("Duplicate tax/currency filter", 400);
+    const action = workflow && !workflow[2] ? "workflow" : document && document[2] !== "void" ? document[2] || "document" : ({ [base]: "documents", [`${base}/configuration`]: "configuration", [`${base}/currencies`]: "currencies", [`${base}/exchange-rates`]: "exchange-rates", [`${base}/tax-codes`]: "tax-codes", [`${base}/tax-rates`]: "tax-rates", [`${base}/quote`]: "quote", [`${base}/documents`]: "documents", [`${base}/workflows`]: "workflows", [`${base}/tax-report`]: "tax-report", [`${base}/fx-report`]: "fx-report", [`${base}/reconciliation`]: "reconciliation" })[url.pathname];
+    if (!action) throwError("Unknown tax/currency report", 404);
+    sendJson(response, 200, await readTaxCurrencies(getPrisma(), action, Object.fromEntries(url.searchParams), workflow ? decodeRecordId(workflow[1], "Tax/currency workflow id") : document ? decodeRecordId(document[1], "Tax document id") : undefined, currentUser));
+    return;
+  }
+
+  if (url.pathname === "/api/expenses-revenue" || url.pathname.startsWith("/api/expenses-revenue/")) {
+    requireFeature(currentUser, "accounting");
+    requirePermission(currentUser, "viewAccounting");
+    requirePermission(currentUser, "viewExpensesRevenue");
+    if (activeStorage.kind !== "postgres") throwError("Expenses/revenue accounting requires PostgreSQL", 503);
+    const base = "/api/expenses-revenue";
+    const workflow = url.pathname.match(/^\/api\/expenses-revenue\/workflows\/([^/]+)(?:\/(approve|post|void|reverse))?$/);
+    const document = url.pathname.match(/^\/api\/expenses-revenue\/documents\/([^/]+)(?:\/(schedule|events))?$/);
+    if (request.method !== "GET") {
+      const action = request.method === "POST" ? workflow?.[2] || ({ [`${base}/classifications`]: "classify", [`${base}/documents`]: "register", [`${base}/workflows`]: "create" })[url.pathname] : null;
+      const permission = ({ classify: "configureExpensesRevenue", register: "createExpensesRevenue", create: "createExpensesRevenue", approve: "approveExpensesRevenue", post: "postExpensesRevenue", void: "voidExpensesRevenue", reverse: "reverseExpensesRevenue" })[action];
+      if (!permission) throwError("Unsupported expense/revenue operation", 405);
+      requirePermission(currentUser, permission);
+      const result = await writeExpensesRevenue(getPrisma(), action, await readJsonBody(request), currentUser, requireRequestContext().idempotency, workflow ? decodeRecordId(workflow[1], "Expense/revenue workflow id") : undefined);
+      sendJson(response, result.statusCode, result.body);
+      return;
+    }
+    for (const key of url.searchParams.keys()) if (url.searchParams.getAll(key).length > 1) throwError("Duplicate expense/revenue filter", 400);
+    const action = workflow && !workflow[2] ? "workflow" : document ? document[2] || "document" : ({ [base]: "documents", [`${base}/classifications`]: "classifications", [`${base}/documents`]: "documents", [`${base}/workflows`]: "workflows", [`${base}/subledger`]: "subledger", [`${base}/reconciliation`]: "reconciliation" })[url.pathname];
+    if (!action) throwError("Unknown expense/revenue report", 404);
+    sendJson(response, 200, await readExpensesRevenue(getPrisma(), action, Object.fromEntries(url.searchParams), workflow ? decodeRecordId(workflow[1], "Expense/revenue workflow id") : document ? decodeRecordId(document[1], "Document id") : undefined, currentUser));
+    return;
+  }
+
+  if (url.pathname === "/api/fixed-assets" || url.pathname.startsWith("/api/fixed-assets/")) {
+    requireFeature(currentUser, "accounting");
+    requirePermission(currentUser, "viewAccounting");
+    requirePermission(currentUser, "viewFixedAssets");
+    if (activeStorage.kind !== "postgres") throwError("Fixed assets require PostgreSQL", 503);
+    const base = "/api/fixed-assets";
+    const workflow = url.pathname.match(/^\/api\/fixed-assets\/workflows\/([^/]+)(?:\/(approve|post|void|reverse))?$/);
+    const asset = url.pathname.match(/^\/api\/fixed-assets\/assets\/([^/]+)(?:\/(schedule|events))?$/);
+    if (request.method !== "GET") {
+      const action = request.method === "POST" ? workflow?.[2] || ({ [`${base}/categories`]: "category", [`${base}/assets`]: "register", [`${base}/workflows`]: "create" })[url.pathname] : null;
+      const permission = ({ category: "configureFixedAssets", register: "createFixedAssets", create: "createFixedAssets", approve: "approveFixedAssets", post: "postFixedAssets", void: "voidFixedAssets", reverse: "reverseFixedAssets" })[action];
+      if (!permission) throwError("Unsupported fixed asset operation", 405);
+      requirePermission(currentUser, permission);
+      const result = await writeFixedAssets(getPrisma(), action, await readJsonBody(request), currentUser, requireRequestContext().idempotency, workflow ? decodeRecordId(workflow[1], "Asset workflow id") : undefined);
+      sendJson(response, result.statusCode, result.body);
+      return;
+    }
+    for (const key of url.searchParams.keys()) if (url.searchParams.getAll(key).length > 1) throwError("Duplicate fixed asset filter", 400);
+    const action = workflow && !workflow[2] ? "workflow" : asset ? asset[2] || "asset" : ({ [base]: "register", [`${base}/assets`]: "register", [`${base}/categories`]: "categories", [`${base}/workflows`]: "workflows", [`${base}/reconciliation`]: "reconciliation" })[url.pathname];
+    if (!action) throwError("Unknown fixed asset report", 404);
+    sendJson(response, 200, await readFixedAssets(getPrisma(), action, Object.fromEntries(url.searchParams), workflow ? decodeRecordId(workflow[1], "Asset workflow id") : asset ? decodeRecordId(asset[1], "Asset id") : undefined, currentUser));
+    return;
+  }
+
+  if (["/api/general-ledger", "/api/general-ledger/options", "/api/trial-balance"].includes(url.pathname)) {
+    requireFeature(currentUser, "accounting");
+    requirePermission(currentUser, "viewAccounting");
+    if (request.method !== "GET") throwError("Accounting reports are read-only", 405);
+    if (activeStorage.kind !== "postgres") throwError("Accounting reports require PostgreSQL storage", 503);
+    for (const key of url.searchParams.keys()) {
+      if (url.searchParams.getAll(key).length > 1) throwError("Duplicate accounting report filter", 400);
+    }
+    if (url.pathname === "/api/general-ledger/options") {
+      if (url.searchParams.size) throwError("Unsupported accounting report filter", 400);
+      sendJson(response, 200, await readGeneralLedgerAccounts(getPrisma()));
+      return;
+    }
+    const query = Object.fromEntries(url.searchParams);
+    sendJson(response, 200, await (url.pathname === "/api/general-ledger" ? readGeneralLedger : readTrialBalance)(getPrisma(), query));
+    return;
+  }
+
+  if (url.pathname === "/api/journals" || url.pathname.startsWith("/api/journals/")) {
+    requireFeature(currentUser, "accounting");
+    if (activeStorage.kind !== "postgres") throwError("Journals require PostgreSQL storage", 503);
+    const match = url.pathname.match(/^\/api\/journals(?:\/([^/]+)(?:\/(post|reverse))?)?$/);
+    if (!match) throwError("Unsupported journal route", 404);
+    const id = match[1] ? decodeRecordId(match[1], "Journal id") : undefined;
+    const action = request.method === "GET" && !match[2] ? "read"
+      : request.method === "POST" && !id ? "create" : request.method === "POST" && match[2] ? match[2]
+      : request.method === "PUT" && id && !match[2] ? "update" : request.method === "DELETE" && id && !match[2] ? "delete" : "";
+    if (!action) throwError("Unsupported journal operation", 405);
+    requirePermission(currentUser, action === "read" ? "viewAccounting" : action === "post" ? "postJournals"
+      : action === "reverse" ? "reverseJournals" : "manageJournalDrafts");
+    if (action === "read") {
+      const cursor = url.searchParams.get("cursor");
+      sendJson(response, 200, await readJournalEntries(getPrisma(), id, cursor ? decodeRecordId(cursor, "Journal cursor") : undefined));
+    } else {
+      const result = await writeJournalEntry(getPrisma(), action, await readJsonBody(request), currentUser,
+        requireRequestContext().idempotency, id);
+      sendJson(response, result.statusCode, result.body);
+    }
+    return;
+  }
+
+  if (url.pathname === "/api/ledger-accounts" || url.pathname.startsWith("/api/ledger-accounts/")) {
+    requireFeature(currentUser, "accounting");
+    requirePermission(currentUser, request.method === "GET" ? "viewAccounting" : "manageAccounting");
+    if (activeStorage.kind !== "postgres") throwError("Ledger accounts require PostgreSQL storage", 503);
+    const suffix = url.pathname.slice("/api/ledger-accounts".length);
+    const capabilityMatch = suffix.match(/^\/([^/]+)\/capabilities$/);
+    if (request.method === "GET" && (suffix === "/capabilities" || capabilityMatch)) {
+      if ([...url.searchParams].length) throwError("Unsupported account capability filter", 400);
+      const accountId = capabilityMatch ? decodeRecordId(capabilityMatch[1], "Ledger account id") : undefined;
+      sendJson(response, 200, await readLedgerAccountCapabilities(getPrisma(), currentUser, accountId, { hasPermission }));
+      return;
+    }
+    const id = suffix && suffix !== "/seed-defaults" ? decodeRecordId(suffix.slice(1), "Ledger account id") : undefined;
+    if (request.method === "GET" && suffix !== "/seed-defaults") {
+      sendJson(response, 200, await readLedgerAccounts(getPrisma(), id));
+      return;
+    }
+    const action = request.method === "POST" && !suffix ? "create"
+      : request.method === "POST" && suffix === "/seed-defaults" ? "seed-defaults"
+      : request.method === "PATCH" && id ? "update" : request.method === "DELETE" && id ? "delete" : "";
+    if (!action) throwError("Unsupported ledger account operation", 405);
+    const result = await writeLedgerAccount(getPrisma(), action, await readJsonBody(request), currentUser,
+      requireRequestContext().idempotency, id);
+    sendJson(response, result.statusCode, result.body);
+    return;
+  }
+
+  if (url.pathname === "/api/accounting-settings" || url.pathname.startsWith("/api/accounting-settings/")) {
+    requireFeature(currentUser, "accounting");
+    requirePermission(currentUser, request.method === "GET" ? "viewAccounting" : "all");
+    if (activeStorage.kind !== "postgres") throwError("Accounting settings require PostgreSQL storage", 503);
+    if (url.pathname === "/api/accounting-settings/calendar" && request.method === "GET") {
+      sendJson(response, 200, await readAccountingCalendar(getPrisma(), url.searchParams));
+      return;
+    }
+    if (url.pathname === "/api/accounting-settings" && request.method === "GET") {
+      sendJson(response, 200, await readAccountingSettings(getPrisma()));
+      return;
+    }
+    const action = url.pathname === "/api/accounting-settings" && request.method === "PUT" ? "configure"
+      : request.method === "POST" ? url.pathname.slice("/api/accounting-settings/".length) : "";
+    if (!["configure", "fiscal-years", "periods", "lock", "policy-versions"].includes(action)) {
+      throwError("Unsupported accounting settings operation; reopening is unavailable", 405);
+    }
+    const result = await writeAccountingSettings(getPrisma(), action, await readJsonBody(request), currentUser,
+      requireRequestContext().idempotency);
+    sendJson(response, result.statusCode, result.body);
+    return;
+  }
 
   if (url.pathname === "/api/bootstrap" && request.method === "GET") {
     enforceRateLimit(request, sensitiveRateLimiter, "bootstrap");
-    sendJson(response, 200, sanitizeDatabase(db, currentUser));
+    response.setHeader("Cache-Control", "no-store");
+    const data = sanitizeDatabase(requestDatabase(), currentUser);
+    const warehouses = SALES_ANALYTICS_ENABLED && activeStorage.kind === "postgres" &&
+      canAccessFeature(currentUser, "sales") && canAccessFeature(currentUser, "inventory") && hasPermission(currentUser, "sales")
+      ? await getPrisma().$queryRaw`SELECT id, name FROM "SalesAnalyticsWarehouse" WHERE active ORDER BY name, id LIMIT 100` : [];
+    sendJson(response, 200, { ...data, salesAnalyticsWarehouses: warehouses });
     return;
   }
 
@@ -385,17 +1053,17 @@ async function handleApi(request, response, url) {
     enforceRateLimit(request, sensitiveRateLimiter, "customer-statement");
     requireFeature(currentUser, "customerDebts");
     const customerId = decodeRecordId(customerStatementMatch[1], "Customer id");
-    const customer = db.customers.find((item) => item.id === customerId);
+    const customer = requestDatabase().customers.find((item) => item.id === customerId);
     if (!customer) return sendJson(response, 404, { error: "Customer not found" });
 
-    const authorizedSales = scopedOperationalRecords(db.sales, currentUser);
+    const authorizedSales = scopedOperationalRecords(requestDatabase().sales, currentUser);
     if (!hasOrganizationWideRecordAccess(currentUser)
-      && db.sales.some((sale) => sale.customerId === customer.id)
+      && requestDatabase().sales.some((sale) => sale.customerId === customer.id)
       && !authorizedSales.some((sale) => sale.customerId === customer.id)) {
       throwError("You are not authorized to access this customer statement", 403);
     }
     const authorizedSaleIds = new Set(authorizedSales.map((sale) => sale.id));
-    const authorizedPayments = db.customerPayments.filter((payment) => authorizedSaleIds.has(payment.saleId));
+    const authorizedPayments = requestDatabase().customerPayments.filter((payment) => authorizedSaleIds.has(payment.saleId));
     const statement = calculateCustomerStatement({
       customer,
       sales: authorizedSales,
@@ -406,11 +1074,11 @@ async function handleApi(request, response, url) {
 
     if (!customerStatementMatch[2]) {
       response.setHeader("Cache-Control", "no-store");
-      sendJson(response, 200, { statement: { ...statement, presentation: buildCustomerStatementTemplateLayout(statement, db.settings, undefined, { textScale: url.searchParams.get("textScale") ?? 1 }) } });
+      sendJson(response, 200, { statement: { ...statement, presentation: buildCustomerStatementTemplateLayout(statement, requestDatabase().settings, undefined, { textScale: url.searchParams.get("textScale") ?? 1 }) } });
       return;
     }
 
-    const pdf = await renderCustomerStatementPdf(statement, db.settings, { textScale: url.searchParams.get("textScale") ?? 1 });
+    const pdf = await renderCustomerStatementPdf(statement, requestDatabase().settings, { textScale: url.searchParams.get("textScale") ?? 1 });
     const filename = statementFilename(statement);
     response.writeHead(200, {
       "Content-Type": "application/pdf",
@@ -426,9 +1094,15 @@ async function handleApi(request, response, url) {
     enforceRateLimit(request, sensitiveRateLimiter, "export");
     requirePermission(currentUser, "all");
     requireFeature(currentUser, "settings");
-    const payload = createSignedBackup(exportableDatabase(db), BACKUP_SIGNING_KEY);
+    const data = exportableDatabase(requestDatabase());
+    const preflight = classifyHistoricalImport(data);
+    if (preflight.state === "unresolved") {
+      sendJson(response, 422, {error: "Historical import requires complete invoice and payment evidence", integrity: summarizeHistoricalImport(preflight)});
+      return;
+    }
+    const payload = createSignedBackup(data, BACKUP_SIGNING_KEY);
     addAudit(currentUser, "backup:export", "Signed backup exported");
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     response.writeHead(200, {
       "Content-Type": "application/json; charset=utf-8",
       "Content-Disposition": `attachment; filename="AlnawaaERP-backup-${dateOnly()}.json"`,
@@ -447,15 +1121,19 @@ async function handleApi(request, response, url) {
     requireDestructiveRestoreAuthorization(body, currentUser, "RESTORE");
     replayIdempotentRequest(currentUser);
     const verifiedBackup = verifySignedBackup(body.backup, BACKUP_SIGNING_KEY);
-    const restored = importedDatabase(verifiedBackup, db, currentUser);
-    createSafetyBackup("before-import", db);
+    const preflight = classifyHistoricalImport(verifiedBackup);
+    if (preflight.state === "unresolved") {
+      sendJson(response, 422, { error: "Historical import requires complete invoice and payment evidence", integrity: summarizeHistoricalImport(preflight) });
+      return;
+    }
+    const restored = importedDatabase(preflight.snapshot, requestDatabase());
+    createSafetyBackup("before-import", requestDatabase());
     addAuditTo(restored, currentUser, "backup:import", "Signed backup restored");
     await saveDatabase(restored, {
       allowDestructiveFinancialHistoryReplace: true,
       sessionChanges: { revokeAllExceptTokenHash: sessionTokenHash(currentSession.token) },
     });
-    db = restored;
-    sendJson(response, 200, sanitizeDatabase(db, currentUser));
+    sendJson(response, 200, sanitizeDatabase(restored, currentUser));
     return;
   }
 
@@ -467,15 +1145,14 @@ async function handleApi(request, response, url) {
     assertAllowedKeys(body, ["confirmation", "currentPassword"]);
     requireDestructiveRestoreAuthorization(body, currentUser, "RESET");
     replayIdempotentRequest(currentUser);
-    createSafetyBackup("before-reset", db);
+    createSafetyBackup("before-reset", requestDatabase());
     const resetDatabase = emptyDatabaseForReset(currentUser);
     addAuditTo(resetDatabase, currentUser, "system:reset", "Empty system reset after safety backup");
     await saveDatabase(resetDatabase, {
       allowDestructiveFinancialHistoryReplace: true,
       sessionChanges: { revokeAllExceptTokenHash: sessionTokenHash(currentSession.token) },
     });
-    db = resetDatabase;
-    sendJson(response, 200, sanitizeDatabase(db, currentUser));
+    sendJson(response, 200, sanitizeDatabase(resetDatabase, currentUser));
     return;
   }
 
@@ -487,9 +1164,9 @@ async function handleApi(request, response, url) {
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["name", "sku", "category", "batch", "productionDate", "supplierId", "location", "stock", "reorderLevel", "cost", "price", "expiry"]);
     const medicine = normalizeMedicine(body);
-    db.medicines.push(medicine);
+    requestDatabase().medicines.push(medicine);
     addAudit(currentUser, "medicine:create", medicine.name);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 201, { medicine });
     return;
   }
@@ -499,16 +1176,16 @@ async function handleApi(request, response, url) {
     requirePermission(currentUser, "inventory");
     requireFeature(currentUser, "inventory");
     replayIdempotentRequest(currentUser);
-    const existing = db.medicines.find((item) => item.id === decodeRecordId(medicineMatch[1], "Medicine id"));
+    const existing = requestDatabase().medicines.find((item) => item.id === decodeRecordId(medicineMatch[1], "Medicine id"));
     if (!existing) return sendJson(response, 404, { error: "Medicine not found" });
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["name", "sku", "category", "batch", "productionDate", "supplierId", "location", "stock", "reorderLevel", "cost", "price", "expiry"]);
-    if ((moneyNumber(body.cost) ?? 0) !== existing.cost || (moneyNumber(body.price) ?? 0) !== existing.price) {
+    if ((optionalMoney(body.cost)) !== existing.cost || (optionalMoney(body.price)) !== existing.price) {
       requirePermission(currentUser, "managePricing");
     }
     Object.assign(existing, normalizeMedicine(body, existing.id, existing.createdAt));
     addAudit(currentUser, "medicine:update", existing.name);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, { medicine: existing });
     return;
   }
@@ -518,7 +1195,7 @@ async function handleApi(request, response, url) {
     requireFeature(currentUser, "inventory");
     replayIdempotentRequest(currentUser);
     const medicine = deleteMedicine(decodeRecordId(medicineMatch[1], "Medicine id"), currentUser);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, { medicine });
     return;
   }
@@ -530,9 +1207,9 @@ async function handleApi(request, response, url) {
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["name", "phone", "email", "address", "type"]);
     const supplier = normalizePartner(body, "supplier");
-    db.suppliers.push(supplier);
+    requestDatabase().suppliers.push(supplier);
     addAudit(currentUser, "supplier:create", supplier.name);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 201, { supplier });
     return;
   }
@@ -543,7 +1220,7 @@ async function handleApi(request, response, url) {
     requireFeature(currentUser, "suppliers");
     replayIdempotentRequest(currentUser);
     const supplier = deleteSupplier(decodeRecordId(supplierMatch[1], "Supplier id"), currentUser);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, { supplier });
     return;
   }
@@ -556,9 +1233,9 @@ async function handleApi(request, response, url) {
     assertAllowedKeys(body, ["name", "phone", "email", "address", "type", "creditLimit", "medicalRepId"]);
     requireCustomerCreditAuthority(currentUser, null, body);
     const customer = normalizePartner(body, "customer");
-    db.customers.push(customer);
+    requestDatabase().customers.push(customer);
     addAudit(currentUser, "customer:create", customer.name);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 201, { customer });
     return;
   }
@@ -568,18 +1245,18 @@ async function handleApi(request, response, url) {
     requireAnyPermission(currentUser, ["partners", "manageCustomers"]);
     requireFeature(currentUser, "customers");
     replayIdempotentRequest(currentUser);
-    const customer = db.customers.find((item) => item.id === decodeRecordId(customerMatch[1], "Customer id"));
+    const customer = requestDatabase().customers.find((item) => item.id === decodeRecordId(customerMatch[1], "Customer id"));
     if (!customer) return sendJson(response, 404, { error: "Customer not found" });
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["name", "phone", "email", "address", "type", "creditLimit", "medicalRepId"]);
     requireCustomerCreditAuthority(currentUser, customer, body);
     Object.assign(customer, normalizePartner(body, "customer", customer));
-    for (const receipt of db.deliveryReceipts.filter((item) => item.customerId === customer.id)) {
+    for (const receipt of requestDatabase().deliveryReceipts.filter((item) => item.customerId === customer.id)) {
       receipt.customerName = customer.name;
       receipt.customerType = customer.type || receipt.customerType || "Customer";
     }
     addAudit(currentUser, "customer:update", customer.name);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, { customer });
     return;
   }
@@ -589,7 +1266,7 @@ async function handleApi(request, response, url) {
     requireFeature(currentUser, "customers");
     replayIdempotentRequest(currentUser);
     const customer = deleteCustomer(decodeRecordId(customerMatch[1], "Customer id"), currentUser);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, { customer });
     return;
   }
@@ -597,7 +1274,7 @@ async function handleApi(request, response, url) {
   if (url.pathname === "/api/medical-reps" && request.method === "GET") {
     requirePermission(currentUser, "partners");
     requireFeature(currentUser, "medicalReps");
-    sendJson(response, 200, { medicalReps: db.medicalReps });
+    sendJson(response, 200, { medicalReps: requestDatabase().medicalReps });
     return;
   }
 
@@ -609,10 +1286,10 @@ async function handleApi(request, response, url) {
     assertAllowedKeys(body, ["name", "phone", "territory", "customerIds"]);
     const customerIds = validatedMedicalRepCustomerIds(body.customerIds || []);
     const medicalRep = normalizeMedicalRep(body);
-    db.medicalReps.push(medicalRep);
+    requestDatabase().medicalReps.push(medicalRep);
     assignCustomersToMedicalRep(medicalRep.id, customerIds);
     addAudit(currentUser, "medical-rep:create", medicalRep.name);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 201, { medicalRep });
     return;
   }
@@ -626,7 +1303,7 @@ async function handleApi(request, response, url) {
     const customer = requireCustomer(decodeRecordId(medicalRepCustomerMatch[2], "Customer id"));
     customer.medicalRepId = medicalRep.id;
     addAudit(currentUser, "medical-rep:assign-customer", `${medicalRep.name}: ${customer.name}`);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, { medicalRep, customer });
     return;
   }
@@ -639,7 +1316,7 @@ async function handleApi(request, response, url) {
     const customer = requireCustomer(decodeRecordId(medicalRepCustomerMatch[2], "Customer id"));
     if (customer.medicalRepId === medicalRep.id) customer.medicalRepId = "";
     addAudit(currentUser, "medical-rep:remove-customer", `${medicalRep.name}: ${customer.name}`);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, { medicalRep, customer });
     return;
   }
@@ -656,7 +1333,7 @@ async function handleApi(request, response, url) {
     Object.assign(medicalRep, normalizeMedicalRep(body, medicalRep));
     if (customerIds) assignCustomersToMedicalRep(medicalRep.id, customerIds);
     addAudit(currentUser, "medical-rep:update", medicalRep.name);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, { medicalRep });
     return;
   }
@@ -666,7 +1343,7 @@ async function handleApi(request, response, url) {
     requireFeature(currentUser, "medicalReps");
     replayIdempotentRequest(currentUser);
     const medicalRep = deleteMedicalRep(decodeRecordId(medicalRepMatch[1], "Medical rep id"), currentUser);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, { medicalRep });
     return;
   }
@@ -675,8 +1352,8 @@ async function handleApi(request, response, url) {
     requirePermission(currentUser, "partners");
     requireFeature(currentUser, "partners");
     sendJson(response, 200, {
-      partners: db.partners,
-      partnerProductLinks: db.partnerProductLinks,
+      partners: requestDatabase().partners,
+      partnerProductLinks: requestDatabase().partnerProductLinks,
     });
     return;
   }
@@ -689,9 +1366,9 @@ async function handleApi(request, response, url) {
     assertAllowedKeys(body, ["name"]);
     const partner = normalizeProfitPartner(body);
     ensureUniqueProfitPartnerName(partner.name);
-    db.partners.push(partner);
+    requestDatabase().partners.push(partner);
     addAudit(currentUser, "partner:create", partner.name);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 201, { partner });
     return;
   }
@@ -700,11 +1377,11 @@ async function handleApi(request, response, url) {
   if (profitPartnerMatch && request.method === "GET") {
     requirePermission(currentUser, "partners");
     requireFeature(currentUser, "partners");
-    const partner = db.partners.find((item) => item.id === decodeRecordId(profitPartnerMatch[1], "Partner id"));
+    const partner = requestDatabase().partners.find((item) => item.id === decodeRecordId(profitPartnerMatch[1], "Partner id"));
     if (!partner) return sendJson(response, 404, { error: "Partner not found" });
     sendJson(response, 200, {
       partner,
-      partnerProductLinks: db.partnerProductLinks.filter((link) => link.partnerId === partner.id),
+      partnerProductLinks: requestDatabase().partnerProductLinks.filter((link) => link.partnerId === partner.id),
     });
     return;
   }
@@ -713,7 +1390,7 @@ async function handleApi(request, response, url) {
     requirePermission(currentUser, "partners");
     requireFeature(currentUser, "partners");
     replayIdempotentRequest(currentUser);
-    const partner = db.partners.find((item) => item.id === decodeRecordId(profitPartnerMatch[1], "Partner id"));
+    const partner = requestDatabase().partners.find((item) => item.id === decodeRecordId(profitPartnerMatch[1], "Partner id"));
     if (!partner) return sendJson(response, 404, { error: "Partner not found" });
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["name"]);
@@ -721,7 +1398,7 @@ async function handleApi(request, response, url) {
     ensureUniqueProfitPartnerName(updatedPartner.name, partner.id);
     Object.assign(partner, updatedPartner);
     addAudit(currentUser, "partner:update", partner.name);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, { partner });
     return;
   }
@@ -731,7 +1408,7 @@ async function handleApi(request, response, url) {
     requireFeature(currentUser, "partners");
     replayIdempotentRequest(currentUser);
     const result = deleteProfitPartner(decodeRecordId(profitPartnerMatch[1], "Partner id"), currentUser);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, result);
     return;
   }
@@ -741,14 +1418,14 @@ async function handleApi(request, response, url) {
     requirePermission(currentUser, "partners");
     requireFeature(currentUser, "partners");
     replayIdempotentRequest(currentUser);
-    const partner = db.partners.find((item) => item.id === decodeRecordId(partnerProductLinksMatch[1], "Partner id"));
+    const partner = requestDatabase().partners.find((item) => item.id === decodeRecordId(partnerProductLinksMatch[1], "Partner id"));
     if (!partner) return sendJson(response, 404, { error: "Partner not found" });
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["medicineId", "percentage"]);
     const link = normalizePartnerProductLink(body, partner.id);
-    db.partnerProductLinks.push(link);
+    requestDatabase().partnerProductLinks.push(link);
     addAudit(currentUser, "partner-product-link:create", `${partner.name}: ${link.medicineId}`);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 201, { link });
     return;
   }
@@ -758,15 +1435,15 @@ async function handleApi(request, response, url) {
     requirePermission(currentUser, "partners");
     requireFeature(currentUser, "partners");
     replayIdempotentRequest(currentUser);
-    const partner = db.partners.find((item) => item.id === decodeRecordId(partnerProductLinkMatch[1], "Partner id"));
+    const partner = requestDatabase().partners.find((item) => item.id === decodeRecordId(partnerProductLinkMatch[1], "Partner id"));
     if (!partner) return sendJson(response, 404, { error: "Partner not found" });
-    const link = db.partnerProductLinks.find((item) => item.id === decodeRecordId(partnerProductLinkMatch[2], "Product link id") && item.partnerId === partner.id);
+    const link = requestDatabase().partnerProductLinks.find((item) => item.id === decodeRecordId(partnerProductLinkMatch[2], "Product link id") && item.partnerId === partner.id);
     if (!link) return sendJson(response, 404, { error: "Partner product link not found" });
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["medicineId", "percentage"]);
     Object.assign(link, normalizePartnerProductLink(body, partner.id, link));
     addAudit(currentUser, "partner-product-link:update", `${partner.name}: ${link.medicineId}`);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, { link });
     return;
   }
@@ -775,13 +1452,13 @@ async function handleApi(request, response, url) {
     requirePermission(currentUser, "partners");
     requireFeature(currentUser, "partners");
     replayIdempotentRequest(currentUser);
-    const partner = db.partners.find((item) => item.id === decodeRecordId(partnerProductLinkMatch[1], "Partner id"));
+    const partner = requestDatabase().partners.find((item) => item.id === decodeRecordId(partnerProductLinkMatch[1], "Partner id"));
     if (!partner) return sendJson(response, 404, { error: "Partner not found" });
-    const index = db.partnerProductLinks.findIndex((item) => item.id === decodeRecordId(partnerProductLinkMatch[2], "Product link id") && item.partnerId === partner.id);
+    const index = requestDatabase().partnerProductLinks.findIndex((item) => item.id === decodeRecordId(partnerProductLinkMatch[2], "Product link id") && item.partnerId === partner.id);
     if (index === -1) return sendJson(response, 404, { error: "Partner product link not found" });
-    const [link] = db.partnerProductLinks.splice(index, 1);
+    const [link] = requestDatabase().partnerProductLinks.splice(index, 1);
     addAudit(currentUser, "partner-product-link:delete", `${partner.name}: ${link.medicineId}`);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, { link });
     return;
   }
@@ -794,9 +1471,9 @@ async function handleApi(request, response, url) {
     assertAllowedKeys(body, ["name", "phone", "type", "notes"]);
     const vendor = normalizeVendor(body);
     ensureUniqueVendorName(vendor.name);
-    db.vendors.push(vendor);
+    requestDatabase().vendors.push(vendor);
     addAudit(currentUser, "vendor:create", vendor.name);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 201, { vendor });
     return;
   }
@@ -806,7 +1483,7 @@ async function handleApi(request, response, url) {
     requirePermission(currentUser, "manageExpenses");
     requireAnyFeature(currentUser, ["vendors", "expenses"]);
     replayIdempotentRequest(currentUser);
-    const vendor = db.vendors.find((item) => item.id === decodeRecordId(vendorMatch[1], "Vendor id"));
+    const vendor = requestDatabase().vendors.find((item) => item.id === decodeRecordId(vendorMatch[1], "Vendor id"));
     if (!vendor) return sendJson(response, 404, { error: "Vendor not found" });
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["name", "phone", "type", "notes"]);
@@ -814,7 +1491,7 @@ async function handleApi(request, response, url) {
     ensureUniqueVendorName(updatedVendor.name, vendor.id);
     Object.assign(vendor, updatedVendor);
     addAudit(currentUser, "vendor:update", vendor.name);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, { vendor });
     return;
   }
@@ -824,7 +1501,7 @@ async function handleApi(request, response, url) {
     requireAnyFeature(currentUser, ["vendors", "expenses"]);
     replayIdempotentRequest(currentUser);
     const result = deleteVendor(decodeRecordId(vendorMatch[1], "Vendor id"), currentUser);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, result);
     return;
   }
@@ -838,9 +1515,9 @@ async function handleApi(request, response, url) {
     if (!body.name || !body.email || !body.role || !body.password) {
       return sendJson(response, 400, { error: "Name, email, role, and password are required" });
     }
-    if (typeof body.role !== "string" || !permissionsByRole[body.role]) return sendJson(response, 400, { error: "Invalid role" });
+    if (!isOperationalRole(body.role)) return sendJson(response, 400, { error: "Invalid role" });
     if (body.status !== undefined && body.status !== "Active" && body.status !== "Suspended") return sendJson(response, 400, { error: "Invalid user status" });
-    if (db.users.some((user) => user.email.toLowerCase() === String(body.email).toLowerCase())) {
+    if (requestDatabase().users.some((user) => user.email.toLowerCase() === String(body.email).toLowerCase())) {
       return sendJson(response, 409, { error: "A user with this email already exists" });
     }
     const user = createUser({
@@ -850,9 +1527,9 @@ async function handleApi(request, response, url) {
       status: body.status === "Suspended" ? "Suspended" : "Active",
       password: String(body.password),
     });
-    db.users.push(user);
+    requestDatabase().users.push(user);
     addAudit(currentUser, "user:create", user.email);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 201, { user: sanitizeUser(user) });
     return;
   }
@@ -863,22 +1540,22 @@ async function handleApi(request, response, url) {
     requireFeature(currentUser, "users");
     replayIdempotentRequest(currentUser);
     const targetId = decodeRecordId(userMatch[1], "User id");
-    const targetIndex = db.users.findIndex((user) => user.id === targetId);
+    const targetIndex = requestDatabase().users.findIndex((user) => user.id === targetId);
     if (targetIndex === -1) return sendJson(response, 404, { error: "User not found" });
 
-    const targetUser = db.users[targetIndex];
+    const targetUser = requestDatabase().users[targetIndex];
     if (targetUser.id === currentUser.id) {
       return sendJson(response, 400, { error: "You cannot delete the account you are currently using" });
     }
 
-    const activeAdminCount = db.users.filter((user) => user.role === "Admin" && user.status === "Active" && hasUsableCredentials(user)).length;
+    const activeAdminCount = requestDatabase().users.filter((user) => user.role === "Admin" && user.status === "Active" && hasUsableCredentials(user)).length;
     if (targetUser.role === "Admin" && targetUser.status === "Active" && activeAdminCount <= 1) {
       return sendJson(response, 400, { error: "At least one admin account must remain" });
     }
 
-    db.users.splice(targetIndex, 1);
+    requestDatabase().users.splice(targetIndex, 1);
     addAudit(currentUser, "user:delete", targetUser.email);
-    await saveDatabase(db, { sessionChanges: { revokeUserId: targetUser.id } });
+    await saveDatabase(requestDatabase(), { sessionChanges: { revokeUserId: targetUser.id } });
     sendJson(response, 200, { user: sanitizeUser(targetUser) });
     return;
   }
@@ -888,9 +1565,9 @@ async function handleApi(request, response, url) {
     requireFeature(currentUser, "purchases");
     replayIdempotentRequest(currentUser);
     const body = await readJsonBody(request);
-    assertAllowedKeys(body, ["supplierId", "medicineId", "quantity", "unitCost", "date", "paidAmount", "paymentMethod", "accountId", "invoiceNumber"]);
+    assertAllowedKeys(body, ["supplierId", "medicineId", "quantity", "unitCost", "date", "paidAmount", "initialPaymentDate", "paymentMethod", "accountId", "invoiceNumber"]);
     const purchase = createPurchase(body, currentUser);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 201, { purchase });
     return;
   }
@@ -901,7 +1578,7 @@ async function handleApi(request, response, url) {
     requireFeature(currentUser, "purchases");
     replayIdempotentRequest(currentUser);
     const purchase = deletePurchase(decodeRecordId(purchaseMatch[1], "Purchase id"), currentUser, await readVoidReason(request));
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, { purchase });
     return;
   }
@@ -914,7 +1591,7 @@ async function handleApi(request, response, url) {
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["amount", "date", "method", "accountId", "notes"]);
     const payment = createSupplierPayment(decodeRecordId(purchasePaymentMatch[1], "Purchase id"), body, currentUser);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 201, { payment });
     return;
   }
@@ -925,7 +1602,7 @@ async function handleApi(request, response, url) {
     requireAnyFeature(currentUser, ["purchases", "accounting"]);
     replayIdempotentRequest(currentUser);
     const payment = deleteSupplierPayment(decodeRecordId(supplierPaymentMatch[1], "Supplier payment id"), currentUser, await readVoidReason(request));
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, { payment });
     return;
   }
@@ -935,10 +1612,21 @@ async function handleApi(request, response, url) {
     requireFeature(currentUser, "sales");
     replayIdempotentRequest(currentUser);
     const body = await readJsonBody(request);
-    assertAllowedKeys(body, ["customerId", "date", "dueDate", "paymentMethod", "items", "bonusItems", "deliveryStatus", "allowExpiredOverride", "notes", "initialPaymentAmount", "initialPaymentMethod", "accountId"]);
+    assertAllowedKeys(body, ["customerId", "date", "dueDate", "paymentMethod", "items", "bonusItems", "deliveryStatus", "allowExpiredOverride", "notes", "initialPaymentAmount", "initialPaymentDate", "initialPaymentMethod", "accountId", "representativeId", "warehouseLines"]);
+    const postgres = activeStorage.kind === "postgres";
+    if (Object.hasOwn(body, "representativeId") && !SALES_ANALYTICS_ENABLED) throwError("Sales analytics unavailable", 404);
+    if (Object.hasOwn(body, "warehouseLines")) {
+      if (!SALES_ANALYTICS_ENABLED || !postgres) throwError("Sales analytics unavailable", 404);
+      requireFeature(currentUser, "inventory");
+    }
+    const attribution = readSaleAttributionSelection(body, { postgres,
+      maySelectRep: canAccessFeature(currentUser, "medicalReps"), reps: requestDatabase().medicalReps });
     const result = createSale(body, currentUser);
-    await saveDatabase(db);
-    sendJson(response, 201, sanitizeSaleResponse(result, currentUser));
+    const warehouseLines = validateWarehouseLines(body.warehouseLines, result.sale);
+    const salesAnalyticsAttribution = postgres && SALES_ANALYTICS_ENABLED ? { saleId: result.sale.id, actorId: currentUser.id,
+      representativeId: attribution?.representativeId ?? null, warehouseLines } : undefined;
+    await saveDatabase(requestDatabase(), { invoiceCreationSources: result.creationSources, salesAnalyticsAttribution });
+    sendJson(response, 201, sanitizeSaleResponse({ sale: result.sale, creditLimitWarning: result.creditLimitWarning }, currentUser));
     return;
   }
 
@@ -948,9 +1636,10 @@ async function handleApi(request, response, url) {
     requireAnyFeature(currentUser, ["sales", "invoices"]);
     replayIdempotentRequest(currentUser);
     const body = await readJsonBody(request);
-    assertAllowedKeys(body, ["customerId", "date", "dueDate", "paymentMethod", "items", "bonusItems", "deliveryStatus", "allowExpiredOverride", "notes"]);
+    assertAllowedKeys(body, ["customerId", "date", "dueDate", "paymentMethod", "items", "bonusItems", "deliveryStatus", "allowExpiredOverride", "notes", "representativeId"]);
+    readSaleAttributionSelection(body, { editing: true });
     const result = updateSale(decodeRecordId(saleMatch[1], "Sale id"), body, currentUser);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, sanitizeSaleResponse(result, currentUser));
     return;
   }
@@ -960,7 +1649,7 @@ async function handleApi(request, response, url) {
     requireAnyFeature(currentUser, ["sales", "invoices"]);
     replayIdempotentRequest(currentUser);
     const sale = deleteSale(decodeRecordId(saleMatch[1], "Sale id"), currentUser, await readVoidReason(request));
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, sanitizeSaleResponse({ sale }, currentUser));
     return;
   }
@@ -970,6 +1659,7 @@ async function handleApi(request, response, url) {
     requirePermission(currentUser, "reports");
     requirePermission(currentUser, "sales");
     requireFeature(currentUser, "reports");
+    requireFeature(currentUser, "sales");
     replayIdempotentRequest(currentUser);
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["invoiceId", "customerId", "medicineId", "quantity", "date"]);
@@ -979,7 +1669,7 @@ async function handleApi(request, response, url) {
       body,
       currentUser,
     );
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, sanitizeSaleResponse(result, currentUser));
     return;
   }
@@ -988,13 +1678,14 @@ async function handleApi(request, response, url) {
     requirePermission(currentUser, "reports");
     requirePermission(currentUser, "sales");
     requireFeature(currentUser, "reports");
+    requireFeature(currentUser, "sales");
     replayIdempotentRequest(currentUser);
     const result = deleteSaleBonusItem(
       decodeRecordId(saleBonusMatch[1], "Sale id"),
       Number(saleBonusMatch[2]),
       currentUser,
     );
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, sanitizeSaleResponse(result, currentUser));
     return;
   }
@@ -1007,7 +1698,7 @@ async function handleApi(request, response, url) {
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["amount", "date", "method", "accountId", "notes"]);
     const payment = createCustomerPayment(decodeRecordId(paymentMatch[1], "Sale id"), body, currentUser);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase(), { invoiceCreationSources: [{ kind: "customer-payment", id: payment.id }] });
     sendJson(response, 201, { payment });
     return;
   }
@@ -1018,7 +1709,7 @@ async function handleApi(request, response, url) {
     requireAnyFeature(currentUser, ["invoices", "customerDebts"]);
     replayIdempotentRequest(currentUser);
     const payment = deleteCustomerPayment(decodeRecordId(customerPaymentMatch[1], "Payment id"), currentUser, await readVoidReason(request));
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, { payment });
     return;
   }
@@ -1031,7 +1722,7 @@ async function handleApi(request, response, url) {
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["date", "customerType", "receiverName", "receiverPhone", "deliveryPerson", "notes"]);
     const receipt = createDeliveryReceipt(decodeRecordId(deliveryMatch[1], "Sale id"), body, currentUser);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 201, { receipt });
     return;
   }
@@ -1042,7 +1733,7 @@ async function handleApi(request, response, url) {
     requireFeature(currentUser, "invoices");
     replayIdempotentRequest(currentUser);
     const receipt = deleteDeliveryReceipt(decodeRecordId(deliveryReceiptMatch[1], "Delivery receipt id"), currentUser, await readVoidReason(request));
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, { receipt });
     return;
   }
@@ -1052,23 +1743,26 @@ async function handleApi(request, response, url) {
     requirePermission(currentUser, "createPaymentReceipts");
     requireFeature(currentUser, "invoices");
     replayIdempotentRequest(currentUser);
-    const sale = db.sales.find((item) => item.id === decodeRecordId(legacyPaymentMatch[1], "Sale id"));
+    const sale = requestDatabase().sales.find((item) => item.id === decodeRecordId(legacyPaymentMatch[1], "Sale id"));
     if (!sale) return sendJson(response, 404, { error: "Invoice not found" });
     requireOperationalRecordAccess(currentUser, sale, "invoice");
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["paymentStatus"]);
+    /** @type {import("./lib/backend-contracts").InvoiceCreationSource[]} */
+    const creationSources = [];
     if (body.paymentStatus === "Paid" && remainingBalance(sale) > 0) {
-      createCustomerPayment(sale.id, {
+      const payment = createCustomerPayment(sale.id, {
         amount: remainingBalance(sale),
         method: "Cash",
         accountId: defaultCashAccount().id,
         notes: "Marked paid from invoice",
       }, currentUser);
+      creationSources.push({ kind: "customer-payment", id: payment.id });
     } else {
       recalculateSalePaymentStatus(sale);
     }
     addAudit(currentUser, "payment:update", `${sale.invoiceNumber} -> ${sale.paymentStatus}`);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase(), { invoiceCreationSources: creationSources });
     sendJson(response, 200, sanitizeSaleResponse({ sale }, currentUser));
     return;
   }
@@ -1080,7 +1774,7 @@ async function handleApi(request, response, url) {
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["date", "vendorId", "description", "amount", "method", "accountId", "notes"]);
     const expense = createExpense(body, currentUser);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 201, { expense });
     return;
   }
@@ -1093,7 +1787,7 @@ async function handleApi(request, response, url) {
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["date", "vendorId", "description", "amount", "method", "accountId", "notes"]);
     const expense = updateExpense(decodeRecordId(expenseMatch[1], "Expense id"), body, currentUser);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, { expense });
     return;
   }
@@ -1102,7 +1796,7 @@ async function handleApi(request, response, url) {
     requireFeature(currentUser, "expenses");
     replayIdempotentRequest(currentUser);
     const expense = deleteExpense(decodeRecordId(expenseMatch[1], "Expense id"), currentUser, { reason: await readVoidReason(request) });
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, { expense });
     return;
   }
@@ -1114,7 +1808,7 @@ async function handleApi(request, response, url) {
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["employeeName", "month", "baseSalary", "deductions", "bonuses", "advances", "netPaidAmount", "accountId", "notes"]);
     const salary = createSalaryPayment(body, currentUser);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 201, { salary });
     return;
   }
@@ -1125,7 +1819,7 @@ async function handleApi(request, response, url) {
     requireFeature(currentUser, "payroll");
     replayIdempotentRequest(currentUser);
     const salary = deleteSalaryPayment(decodeRecordId(salaryMatch[1], "Salary id"), currentUser, await readVoidReason(request));
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, { salary });
     return;
   }
@@ -1137,7 +1831,7 @@ async function handleApi(request, response, url) {
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["date", "type", "amount", "withdrawnBy", "accountId", "reason", "notes"]);
     const withdrawal = createWithdrawal(body, currentUser);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 201, { withdrawal });
     return;
   }
@@ -1150,7 +1844,7 @@ async function handleApi(request, response, url) {
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["date", "type", "amount", "withdrawnBy", "accountId", "reason", "notes"]);
     const withdrawal = updateWithdrawal(decodeRecordId(withdrawalMatch[1], "Withdrawal id"), body, currentUser);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, { withdrawal });
     return;
   }
@@ -1159,7 +1853,7 @@ async function handleApi(request, response, url) {
     requireFeature(currentUser, "banking");
     replayIdempotentRequest(currentUser);
     const withdrawal = deleteWithdrawal(decodeRecordId(withdrawalMatch[1], "Withdrawal id"), currentUser, await readVoidReason(request));
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, { withdrawal });
     return;
   }
@@ -1171,7 +1865,7 @@ async function handleApi(request, response, url) {
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["name", "type", "openingBalance"]);
     const account = createBankAccount(body, currentUser);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 201, { account });
     return;
   }
@@ -1184,7 +1878,7 @@ async function handleApi(request, response, url) {
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["adjustmentAmount", "reason", "date"]);
     const account = adjustBankAccount(decodeRecordId(bankAccountMatch[1], "Bank account id"), body, currentUser);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, { account });
     return;
   }
@@ -1194,7 +1888,7 @@ async function handleApi(request, response, url) {
     requireFeature(currentUser, "banking");
     replayIdempotentRequest(currentUser);
     const account = deleteBankAccount(decodeRecordId(bankAccountMatch[1], "Bank account id"), currentUser);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, { account });
     return;
   }
@@ -1206,7 +1900,7 @@ async function handleApi(request, response, url) {
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["fromAccountId", "toAccountId", "amount", "date", "notes"]);
     const transfer = createInternalTransfer(body, currentUser);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 201, { transfer });
     return;
   }
@@ -1219,7 +1913,7 @@ async function handleApi(request, response, url) {
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["fromAccountId", "toAccountId", "amount", "date", "notes"]);
     const transfer = updateInternalTransfer(decodeRecordId(internalTransferMatch[1], "Transfer id"), body, currentUser);
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, { transfer });
     return;
   }
@@ -1228,7 +1922,7 @@ async function handleApi(request, response, url) {
     requireFeature(currentUser, "banking");
     replayIdempotentRequest(currentUser);
     const transfer = deleteInternalTransfer(decodeRecordId(internalTransferMatch[1], "Transfer id"), currentUser, await readVoidReason(request));
-    await saveDatabase(db);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, { transfer });
     return;
   }
@@ -1239,14 +1933,14 @@ async function handleApi(request, response, url) {
     requireFeature(currentUser, "settings");
     replayIdempotentRequest(currentUser);
     const key = cleanText(moduleMatch[1]);
-    if (!(key in db.modules)) return sendJson(response, 404, { error: "Module not found" });
+    if (!(key in requestDatabase().modules)) return sendJson(response, 404, { error: "Module not found" });
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["enabled"]);
     if (typeof body.enabled !== "boolean") return sendJson(response, 400, { error: "Enabled must be a boolean" });
-    db.modules[key] = Boolean(body.enabled);
-    addAudit(currentUser, "module:update", `${key} ${db.modules[key] ? "on" : "off"}`);
-    await saveDatabase(db);
-    sendJson(response, 200, { modules: db.modules });
+    requestDatabase().modules[key] = Boolean(body.enabled);
+    addAudit(currentUser, "module:update", `${key} ${requestDatabase().modules[key] ? "on" : "off"}`);
+    await saveDatabase(requestDatabase());
+    sendJson(response, 200, { modules: requestDatabase().modules });
     return;
   }
 
@@ -1257,30 +1951,26 @@ async function handleApi(request, response, url) {
     const body = await readJsonBody(request);
     assertAllowedKeys(body, ["role", "hiddenFeatures"]);
     const role = cleanText(body.role || "");
-    if (!permissionsByRole[role]) return sendJson(response, 400, { error: "Invalid role" });
+    if (!isOperationalRole(role)) return sendJson(response, 400, { error: "Invalid role" });
     if (role === "Admin") return sendJson(response, 400, { error: "Admin features cannot be hidden" });
     if (!Array.isArray(body.hiddenFeatures) || body.hiddenFeatures.length > featureKeys.length) return sendJson(response, 400, { error: "Invalid feature visibility list" });
     const hiddenFeatures = body.hiddenFeatures;
-    if (hiddenFeatures.some((feature) => typeof feature !== "string")) return sendJson(response, 400, { error: "Invalid feature visibility list" });
-    db.featureVisibility[role] = [...new Set(hiddenFeatures.filter((feature) => featureKeys.includes(feature) && feature !== "dashboard"))];
-    addAudit(currentUser, "feature-visibility:update", `${role}: ${db.featureVisibility[role].join(", ") || "all default"}`);
-    await saveDatabase(db);
+    if (!hiddenFeatures.every((feature) => typeof feature === "string")) return sendJson(response, 400, { error: "Invalid feature visibility list" });
+    requestDatabase().featureVisibility[role] = [...new Set(hiddenFeatures.filter((feature) => featureKeys.includes(feature) && feature !== "dashboard"))];
+    addAudit(currentUser, "feature-visibility:update", `${role}: ${requestDatabase().featureVisibility[role].join(", ") || "all default"}`);
+    await saveDatabase(requestDatabase());
     sendJson(response, 200, {
-      featureVisibility: db.featureVisibility,
+      featureVisibility: requestDatabase().featureVisibility,
       roleFeatureDefaults: roleFeatureDefaults(),
     });
     return;
   }
 
-    sendJson(response, 404, { error: "API route not found" });
-  } catch (error) {
-    // An idempotency key is only reserved when the database mutation is ready
-    // to commit. Validation and authorization failures therefore leave no
-    // durable reservation to release, and uncertain writes are never deleted.
-    throw error;
-  }
+  // Route validation precedes the durable idempotency reservation.
+  sendJson(response, 404, { error: "API route not found" });
 }
 
+/** @param {string} requestPath @param {ServerResponse} response */
 function serveStatic(requestPath, response) {
   let safePath;
   try {
@@ -1358,25 +2048,43 @@ function loadJsonDatabase() {
 
   try {
     const loaded = JSON.parse(fs.readFileSync(DB_PATH, "utf8"));
-    assertPlainObject(loaded, "Database file is invalid");
+    validateLegacySnapshot(loaded);
     assertSafeJson(loaded);
-    return migrateDatabase(loaded);
+    const prepared = preparePostgresHistoricalImport(loaded);
+    const snapshot = migrateDatabase(prepared.snapshot);
+    if (prepared.evidence.length) {
+      validateImportedDatabase(snapshot);
+      historicalJsonReadOnly = true;
+    }
+    return snapshot;
   } catch (error) {
-    throw new Error(`Failed to read database.json without modifying it: ${error.message}`);
+    throw new Error(`Failed to read database.json without modifying it: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }
 }
 
+/**
+ * @param {Record<string, unknown>} value
+ * @returns {asserts value is (JsonObject & {settings: JsonObject})}
+ */
+function validateSerializedSnapshot(value) {
+  assertPlainObject(value.settings, "The persistence snapshot is missing its settings.");
+  assertSafeJson(value);
+}
+
+/** @param {OperationalState} nextDb @param {Omit<PersistenceOptions, "idempotency">} [options] */
 async function saveDatabase(nextDb, options = {}) {
+  if (historicalJsonReadOnly) throwError("Historical cost evidence requires read-only inspection", 409);
   migrateDatabase(nextDb);
   updateAccountBalances(nextDb);
-  const snapshot = JSON.parse(JSON.stringify(nextDb));
-  assertSafeJson(snapshot);
+  const snapshot = assertPlainObject(JSON.parse(JSON.stringify(nextDb)));
+  validateSerializedSnapshot(snapshot);
   const requestContext = requestContextStorage.getStore();
   if (activeStorage.kind === "postgres" && requestContext?.idempotency) {
     if (requestContext.stagedWrite) throw new Error("An idempotent request may commit only one database mutation.");
     requestContext.stagedWrite = {
       snapshot,
       nextDb,
+      base: requestContext.persistenceBase ?? persistedDb,
       options: {
         ...options,
         idempotency: {
@@ -1389,17 +2097,18 @@ async function saveDatabase(nextDb, options = {}) {
   }
   const write = async () => {
     if (activeStorage.kind === "postgres") {
-      const result = await activeStorage.saveDatabase(snapshot, persistedDb, options);
+      const result = await activeStorage.saveDatabase(snapshot, requestContext?.persistenceBase ?? persistedDb, options);
       snapshot.settings.storageRevision = result.storageRevision;
       nextDb.settings.storageRevision = result.storageRevision;
-      persistedDb = JSON.parse(JSON.stringify(snapshot));
+      if (result.storageRevision >= persistedDb.settings.storageRevision) persistedDb = snapshot;
       return result;
     }
     saveJsonDatabase(snapshot);
+    persistedDb = snapshot;
     applyLocalSessionChanges(options.sessionChanges);
   };
   const queued = saveQueue.then(write, write);
-  saveQueue = queued.catch(() => {});
+  saveQueue = queued.then(() => {}, () => {});
   await queued;
 }
 
@@ -1417,9 +2126,11 @@ function saveJsonDatabase(nextDb) {
   }
 }
 
-function importedDatabase(source, previousDb, currentUser) {
-  assertPlainObject(source, "Backup file must contain a JSON object");
+/** @param {unknown} input @param {OperationalState} previousDb */
+function importedDatabase(input, previousDb) {
+  const source = assertPlainObject(input, "Backup file must contain a JSON object");
   assertSafeJson(source);
+  validateLegacySnapshot(source);
   const requiredArrays = ["suppliers", "customers", "medicines", "purchases", "sales"];
   const missingKey = requiredArrays.find((key) => !Array.isArray(source[key]));
   if (!source.settings || typeof source.settings !== "object" || missingKey) {
@@ -1444,6 +2155,7 @@ function importedDatabase(source, previousDb, currentUser) {
   return nextDb;
 }
 
+/** @param {JsonObject} body @param {unknown} currentUser @param {string} confirmation */
 function requireDestructiveRestoreAuthorization(body, currentUser, confirmation) {
   if (IS_PRODUCTION && process.env.ALNAWAA_ENABLE_DESTRUCTIVE_RESTORE !== "true") {
     throwError("Destructive restore is disabled in production. Enable it only for a controlled maintenance window.", 403);
@@ -1481,11 +2193,11 @@ function createSafetyBackup(reason, source) {
 
 function emptyDatabaseForReset(currentUser) {
   const empty = initialDatabase();
-  empty.settings = JSON.parse(JSON.stringify(db.settings));
-  empty.modules = JSON.parse(JSON.stringify(db.modules));
-  empty.featureVisibility = JSON.parse(JSON.stringify(db.featureVisibility));
-  empty.users = db.users.map((user) => ({ ...user }));
-  empty.auditLogs = db.auditLogs.map((entry) => ({ ...entry }));
+  empty.settings = JSON.parse(JSON.stringify(requestDatabase().settings));
+  empty.modules = JSON.parse(JSON.stringify(requestDatabase().modules));
+  empty.featureVisibility = JSON.parse(JSON.stringify(requestDatabase().featureVisibility));
+  empty.users = requestDatabase().users.map((user) => ({ ...user }));
+  empty.auditLogs = requestDatabase().auditLogs.map((entry) => ({ ...entry }));
   if (!empty.users.some((user) => user.id === currentUser.id)) throwError("Current account cannot be preserved", 409);
   return empty;
 }
@@ -1522,9 +2234,13 @@ function validateImportedDatabase(source) {
   }
 }
 
+/**
+ * @param {unknown} user
+ * @returns {user is import("./lib/backend-contracts").PasswordCredential}
+ */
 function hasUsableCredentials(user) {
-  return Boolean(
-    typeof user?.salt === "string"
+  return Boolean(isPlainObject(user) && typeof user.passwordHash === "string"
+    && typeof user.salt === "string"
     && /^[a-f0-9]{32}$/i.test(user.salt)
     && (isScryptPasswordHash(user.passwordHash) || /^[a-f0-9]{64}$/i.test(String(user.passwordHash || "")))
   );
@@ -1617,29 +2333,7 @@ function migrateDatabase(source) {
   };
   dbToMigrate.featureVisibility = normalizeFeatureVisibility(dbToMigrate.featureVisibility);
 
-  for (const key of [
-    "suppliers",
-    "customers",
-    "medicalReps",
-    "partners",
-    "partnerProductLinks",
-    "medicines",
-    "purchases",
-    "sales",
-    "users",
-    "auditLogs",
-    "financialVoids",
-    "customerPayments",
-    "deliveryReceipts",
-    "supplierPayments",
-    "vendors",
-    "expenses",
-    "salaryPayments",
-    "withdrawals",
-    "bankAccounts",
-    "accountTransactions",
-    "internalTransfers",
-  ]) {
+  for (const key of OPERATIONAL_COLLECTIONS) {
     if (!Array.isArray(dbToMigrate[key])) dbToMigrate[key] = [];
   }
   if (!Array.isArray(dbToMigrate.expenseCategories) || !dbToMigrate.expenseCategories.length) {
@@ -1714,9 +2408,9 @@ function migrateDatabase(source) {
 
   for (const purchase of dbToMigrate.purchases) {
     purchase.date = coerceDateOnly(purchase.date) || dateOnly();
-    purchase.total = moneyNumber(purchase.total) ?? roundMoney((purchase.quantity || 0) * (purchase.unitCost || 0));
+    purchase.total = moneyNumber(purchase.total) ?? multiplyMoney(purchase.unitCost || 0, purchase.quantity || 0);
     purchase.paidAmount = moneyNumber(purchase.paidAmount) ?? 0;
-    purchase.remainingBalance = roundMoney(Math.max(purchase.total - purchase.paidAmount, 0));
+    purchase.remainingBalance = Math.max(sumMoney([purchase.total, -purchase.paidAmount]), 0);
     purchase.paymentStatus = purchase.remainingBalance <= 0 ? "Paid" : purchase.paidAmount > 0 ? "Partially Paid" : "Unpaid";
     purchase.createdAt = purchase.createdAt || new Date().toISOString();
   }
@@ -1732,10 +2426,10 @@ function migrateDatabase(source) {
       item.batch = item.batch || medicine?.batch || "";
       item.productionDate = item.productionDate || medicine?.productionDate || "";
       item.expiry = item.expiry || medicine?.expiry || "";
-      item.unitCost = moneyNumber(item.unitCost) ?? medicine?.cost ?? 0;
+      item.unitCost = moneyNumber(item.unitCost);
       item.unitPrice = moneyNumber(item.unitPrice) ?? medicine?.price ?? 0;
       item.quantity = positiveNumber(item.quantity);
-      item.lineTotal = roundMoney(item.quantity * item.unitPrice);
+      item.lineTotal = moneyNumber(item.lineTotal) ?? multiplyMoney(item.unitPrice, item.quantity);
     }
     sale.bonusItems = Array.isArray(sale.bonusItems) ? sale.bonusItems : [];
     for (const item of sale.bonusItems) {
@@ -1745,13 +2439,13 @@ function migrateDatabase(source) {
       item.batch = item.batch || medicine?.batch || "";
       item.productionDate = item.productionDate || medicine?.productionDate || "";
       item.expiry = item.expiry || medicine?.expiry || "";
-      item.unitCost = moneyNumber(item.unitCost) ?? medicine?.cost ?? 0;
+      item.unitCost = moneyNumber(item.unitCost);
       item.unitPrice = 0;
       item.quantity = positiveNumber(item.quantity);
       item.lineTotal = 0;
       item.isBonus = true;
     }
-    sale.total = roundMoney(sale.items.reduce((sum, item) => sum + item.lineTotal, 0));
+    sale.total = moneyNumber(sale.total) ?? sumMoney(sale.items.map(item => item.lineTotal));
     sale.paymentReceiptIds = Array.isArray(sale.paymentReceiptIds) ? sale.paymentReceiptIds : [];
     sale.deliveryReceiptIds = Array.isArray(sale.deliveryReceiptIds) ? sale.deliveryReceiptIds : [];
     sale.createdAt = sale.createdAt || new Date().toISOString();
@@ -1769,7 +2463,7 @@ function migrateDatabase(source) {
   }
 
   for (const payment of dbToMigrate.customerPayments) {
-    payment.date = coerceDateOnly(payment.date) || dateOnly();
+    payment.date = coerceDateOnly(payment.date);
     payment.amount = moneyNumber(payment.amount) ?? 0;
     payment.invoiceTotal = moneyNumber(payment.invoiceTotal) ?? 0;
     payment.totalPaidSoFar = moneyNumber(payment.totalPaidSoFar);
@@ -1809,6 +2503,10 @@ function migrateDatabase(source) {
   return dbToMigrate;
 }
 
+/**
+ * @param {Record<string, unknown>} sale
+ * @param {{medicines: Record<string, unknown>[]}} source
+ */
 function saleItemsFromLegacySale(sale, source) {
   const medicineId = cleanText(sale.medicineId || sale.productId || sale.itemId || "");
   if (!medicineId) return [];
@@ -1817,8 +2515,8 @@ function saleItemsFromLegacySale(sale, source) {
 
   const medicine = source.medicines.find((entry) => entry.id === medicineId);
   const saleTotal = moneyNumber(sale.lineTotal ?? sale.total);
-  const derivedUnitPrice = saleTotal && quantity ? roundMoney(saleTotal / quantity) : null;
-  const unitPrice = moneyNumber(sale.unitPrice ?? sale.price ?? sale.sellingPrice) ?? derivedUnitPrice ?? medicine?.price ?? 0;
+  const derivedUnitPrice = saleTotal && quantity ? unitMoney(saleTotal, quantity) : null;
+  const unitPrice = moneyNumber(sale.unitPrice ?? sale.price ?? sale.sellingPrice) ?? derivedUnitPrice ?? moneyNumber(medicine?.price) ?? 0;
 
   return [{
     medicineId,
@@ -1829,8 +2527,8 @@ function saleItemsFromLegacySale(sale, source) {
     expiry: cleanText(sale.expiry || medicine?.expiry || ""),
     quantity,
     unitPrice,
-    unitCost: moneyNumber(sale.unitCost ?? sale.cost) ?? medicine?.cost ?? 0,
-    lineTotal: roundMoney(quantity * unitPrice),
+    unitCost: moneyNumber(sale.unitCost ?? sale.cost),
+    lineTotal: multiplyMoney(unitPrice, quantity),
   }];
 }
 
@@ -1859,15 +2557,18 @@ function accountSeed(id, name, type, openingBalance, createdAt) {
   };
 }
 
+/** @returns {Record<string, string[]>} */
 function defaultFeatureVisibility() {
   return Object.fromEntries(Object.keys(permissionsByRole).map((role) => [role, []]));
 }
 
+/** @param {unknown} source */
 function normalizeFeatureVisibility(source = {}) {
   const normalized = defaultFeatureVisibility();
   for (const role of Object.keys(permissionsByRole)) {
-    const hidden = Array.isArray(source[role]) ? source[role] : [];
-    normalized[role] = [...new Set(hidden.filter((feature) => featureKeys.includes(feature) && feature !== "dashboard"))];
+    const value = isPlainObject(source) ? source[role] : undefined;
+    const hidden = Array.isArray(value) ? value : [];
+    normalized[role] = [...new Set(hidden.filter((feature) => typeof feature === "string" && featureKeys.includes(feature) && feature !== "dashboard"))];
   }
   normalized.Admin = [];
   return normalized;
@@ -1880,27 +2581,36 @@ function roleFeatureDefaults() {
   ]));
 }
 
+/** @param {unknown} role @returns {role is keyof typeof permissionsByRole} */
+function isOperationalRole(role) {
+  return typeof role === "string" && Object.hasOwn(permissionsByRole, role);
+}
+
+/** @param {unknown} role @param {string} featureKey */
 function hasBaseFeatureAccess(role, featureKey) {
   if (role === "Admin") return true;
   const feature = featureCatalog.find((item) => item.key === featureKey);
   if (!feature) return false;
   if (!feature.permissions.length) return true;
-  const allowed = permissionsByRole[role] || [];
+  const allowed = isOperationalRole(role) ? permissionsByRole[role] : [];
   return feature.permissions.some((permission) => allowed.includes("all") || allowed.includes(permission));
 }
 
-function canAccessFeature(user, featureKey, source = db) {
+/** @param {{role: unknown} | null | undefined} user @param {string} featureKey */
+function canAccessFeature(user, featureKey, source = requestDatabase()) {
   if (!user) return false;
   if (user.role === "Admin" || hasPermission(user, "all")) return true;
-  if (!hasBaseFeatureAccess(user.role, featureKey)) return false;
+  if (!isOperationalRole(user.role) || !hasBaseFeatureAccess(user.role, featureKey)) return false;
   const hidden = source.featureVisibility?.[user.role] || [];
   return !hidden.includes(featureKey);
 }
 
+/** @param {{role: unknown}} user @param {string} featureKey */
 function requireFeature(user, featureKey) {
   if (!canAccessFeature(user, featureKey)) throwError("This feature is hidden for your role", 403);
 }
 
+/** @param {{role: unknown}} user @param {readonly string[]} featureList */
 function requireAnyFeature(user, featureList) {
   if (!featureList.some((feature) => canAccessFeature(user, feature))) {
     throwError("This feature is hidden for your role", 403);
@@ -1908,96 +2618,96 @@ function requireAnyFeature(user, featureList) {
 }
 
 function deleteMedicine(medicineId, currentUser) {
-  const index = db.medicines.findIndex((item) => item.id === medicineId);
+  const index = requestDatabase().medicines.findIndex((item) => item.id === medicineId);
   if (index === -1) throwError("Medicine batch not found", 404);
 
-  const medicine = db.medicines[index];
-  const usedInSales = db.sales.some((sale) => [...(sale.items || []), ...(sale.bonusItems || [])].some((item) => item.medicineId === medicine.id));
-  const usedInPurchases = db.purchases.some((purchase) => purchase.medicineId === medicine.id);
+  const medicine = requestDatabase().medicines[index];
+  const usedInSales = requestDatabase().sales.some((sale) => [...(sale.items || []), ...(sale.bonusItems || [])].some((item) => item.medicineId === medicine.id));
+  const usedInPurchases = requestDatabase().purchases.some((purchase) => purchase.medicineId === medicine.id);
   if (usedInSales || usedInPurchases) {
     throwError("This medicine batch is used in invoices or purchases. Delete those records first.", 400);
   }
-  if (db.partnerProductLinks.some((link) => link.medicineId === medicine.id)) {
+  if (requestDatabase().partnerProductLinks.some((link) => link.medicineId === medicine.id)) {
     throwError("This medicine batch is linked to a partner. Remove the partner link first.", 400);
   }
 
-  db.medicines.splice(index, 1);
+  requestDatabase().medicines.splice(index, 1);
   addAudit(currentUser, "medicine:delete", `${medicine.name} ${medicine.batch}`);
   return medicine;
 }
 
 function deleteSupplier(supplierId, currentUser) {
-  const index = db.suppliers.findIndex((item) => item.id === supplierId);
+  const index = requestDatabase().suppliers.findIndex((item) => item.id === supplierId);
   if (index === -1) throwError("Supplier not found", 404);
 
-  const supplier = db.suppliers[index];
-  if (db.medicines.some((medicine) => medicine.supplierId === supplier.id) || db.purchases.some((purchase) => purchase.supplierId === supplier.id)) {
+  const supplier = requestDatabase().suppliers[index];
+  if (requestDatabase().medicines.some((medicine) => medicine.supplierId === supplier.id) || requestDatabase().purchases.some((purchase) => purchase.supplierId === supplier.id)) {
     throwError("This supplier is used by medicines or purchases. Delete those records first.", 400);
   }
-  if (db.supplierPayments.some((payment) => payment.supplierId === supplier.id)) {
+  if (requestDatabase().supplierPayments.some((payment) => payment.supplierId === supplier.id)) {
     throwError("This supplier has payment vouchers. Delete those vouchers first.", 400);
   }
 
-  db.suppliers.splice(index, 1);
+  requestDatabase().suppliers.splice(index, 1);
   addAudit(currentUser, "supplier:delete", supplier.name);
   return supplier;
 }
 
 function deleteCustomer(customerId, currentUser) {
-  const index = db.customers.findIndex((item) => item.id === customerId);
+  const index = requestDatabase().customers.findIndex((item) => item.id === customerId);
   if (index === -1) throwError("Customer not found", 404);
 
-  const customer = db.customers[index];
-  if (db.sales.some((sale) => sale.customerId === customer.id) || db.customerPayments.some((payment) => payment.customerId === customer.id)) {
+  const customer = requestDatabase().customers[index];
+  if (requestDatabase().sales.some((sale) => sale.customerId === customer.id) || requestDatabase().customerPayments.some((payment) => payment.customerId === customer.id)) {
     throwError("This customer has invoices or payment receipts. Delete those records first.", 400);
   }
-  if (db.deliveryReceipts.some((receipt) => receipt.customerId === customer.id)) {
+  if (requestDatabase().deliveryReceipts.some((receipt) => receipt.customerId === customer.id)) {
     throwError("This customer has delivery receipts. Delete those receipts first.", 400);
   }
 
-  db.customers.splice(index, 1);
+  requestDatabase().customers.splice(index, 1);
   addAudit(currentUser, "customer:delete", customer.name);
   return customer;
 }
 
 function deleteMedicalRep(medicalRepId, currentUser) {
-  const index = db.medicalReps.findIndex((item) => item.id === medicalRepId);
+  const index = requestDatabase().medicalReps.findIndex((item) => item.id === medicalRepId);
   if (index === -1) throwError("Medical rep not found", 404);
-  const medicalRep = db.medicalReps[index];
-  for (const customer of db.customers) {
+  const medicalRep = requestDatabase().medicalReps[index];
+  for (const customer of requestDatabase().customers) {
     if (customer.medicalRepId === medicalRep.id) customer.medicalRepId = "";
   }
-  db.medicalReps.splice(index, 1);
+  requestDatabase().medicalReps.splice(index, 1);
   addAudit(currentUser, "medical-rep:delete", medicalRep.name);
   return medicalRep;
 }
 
 function deleteProfitPartner(partnerId, currentUser) {
-  const index = db.partners.findIndex((item) => item.id === partnerId);
+  const index = requestDatabase().partners.findIndex((item) => item.id === partnerId);
   if (index === -1) throwError("Partner not found", 404);
 
-  const partner = db.partners[index];
-  const deletedLinkIds = db.partnerProductLinks
+  const partner = requestDatabase().partners[index];
+  const deletedLinkIds = requestDatabase().partnerProductLinks
     .filter((link) => link.partnerId === partner.id)
     .map((link) => link.id);
-  db.partnerProductLinks = db.partnerProductLinks.filter((link) => link.partnerId !== partner.id);
-  db.partners.splice(index, 1);
+  requestDatabase().partnerProductLinks = requestDatabase().partnerProductLinks.filter((link) => link.partnerId !== partner.id);
+  requestDatabase().partners.splice(index, 1);
   addAudit(currentUser, "partner:delete", partner.name);
   return { partner, deletedLinkIds };
 }
 
 function deleteVendor(vendorId, currentUser) {
-  const index = db.vendors.findIndex((item) => item.id === vendorId);
+  const index = requestDatabase().vendors.findIndex((item) => item.id === vendorId);
   if (index === -1) throwError("Vendor not found", 404);
 
-  const vendor = db.vendors[index];
-  if (db.expenses.some((expense) => expense.vendorId === vendor.id)) {
+  const vendor = requestDatabase().vendors[index];
+  if (requestDatabase().expenses.some((expense) => expense.vendorId === vendor.id)) {
     vendor.active = false;
     addAudit(currentUser, "vendor:deactivate", vendor.name);
     return { vendor, deactivated: true };
   }
 
-  db.vendors.splice(index, 1);
+  requestDatabase().vendors.splice(index, 1);
   addAudit(currentUser, "vendor:delete", vendor.name);
   return { vendor, deleted: true };
 }
@@ -2005,19 +2715,19 @@ function deleteVendor(vendorId, currentUser) {
 function createPurchase(body, currentUser) {
   const medicineId = assertRecordId(body.medicineId, "Medicine id");
   const supplierId = assertRecordId(body.supplierId, "Supplier id");
-  const medicine = db.medicines.find((item) => item.id === medicineId);
-  const supplier = db.suppliers.find((item) => item.id === supplierId);
+  const medicine = requestDatabase().medicines.find((item) => item.id === medicineId);
+  const supplier = requestDatabase().suppliers.find((item) => item.id === supplierId);
   if (!medicine || !supplier) throwError("Valid medicine and supplier are required", 400);
 
   const quantity = positiveNumber(body.quantity);
   const unitCost = moneyNumber(body.unitCost);
   if (!quantity || unitCost === null) throwError("Valid quantity and unit cost are required", 400);
 
-  const paidAmount = moneyNumber(body.paidAmount) ?? 0;
-  const total = roundMoney(quantity * unitCost);
+  const paidAmount = optionalMoney(body.paidAmount);
+  const total = multiplyMoney(unitCost, quantity);
   if (paidAmount > total) throwError("Paid amount cannot exceed purchase total", 400);
   const invoiceNumber = cleanText(body.invoiceNumber || "");
-  if (invoiceNumber && db.purchases.some((item) => item.supplierId === supplier.id
+  if (invoiceNumber && requestDatabase().purchases.some((item) => item.supplierId === supplier.id
     && String(item.invoiceNumber || "").toLowerCase() === invoiceNumber.toLowerCase())) {
     throwError("A purchase with this supplier invoice number already exists", 409);
   }
@@ -2041,11 +2751,12 @@ function createPurchase(body, currentUser) {
   medicine.stock += quantity;
   medicine.cost = unitCost;
   medicine.supplierId = supplier.id;
-  db.purchases.push(purchase);
+  requestDatabase().purchases.push(purchase);
 
   if (paidAmount > 0) {
     createSupplierPayment(purchase.id, {
       amount: paidAmount,
+      date: initialPaymentDate(body.initialPaymentDate),
       method: body.paymentMethod || "Cash",
       accountId: body.accountId || defaultCashAccount().id,
       notes: "Initial purchase payment",
@@ -2058,32 +2769,33 @@ function createPurchase(body, currentUser) {
 }
 
 function deletePurchase(purchaseId, currentUser, reason = "Administrative void") {
-  const index = db.purchases.findIndex((item) => item.id === purchaseId);
+  const index = requestDatabase().purchases.findIndex((item) => item.id === purchaseId);
   if (index === -1) throwError("Purchase invoice not found", 404);
 
-  const purchase = db.purchases[index];
-  const medicine = db.medicines.find((item) => item.id === purchase.medicineId);
+  const purchase = requestDatabase().purchases[index];
+  const medicine = requestDatabase().medicines.find((item) => item.id === purchase.medicineId);
   if (medicine && medicine.stock < purchase.quantity) {
     throwError("This purchase cannot be deleted because some of its stock may already be sold.", 400);
   }
 
-  const payments = db.supplierPayments.filter((payment) => payment.purchaseId === purchase.id);
+  const payments = requestDatabase().supplierPayments.filter((payment) => payment.purchaseId === purchase.id);
   for (const payment of payments) {
     recordFinancialVoid("supplier-payment", payment, currentUser, reason, payment.voucherNumber);
     reverseAccountTransaction(payment.accountTransactionId);
   }
-  db.supplierPayments = db.supplierPayments.filter((payment) => payment.purchaseId !== purchase.id);
+  requestDatabase().supplierPayments = requestDatabase().supplierPayments.filter((payment) => payment.purchaseId !== purchase.id);
 
   if (medicine) medicine.stock -= purchase.quantity;
-  db.purchases.splice(index, 1);
+  requestDatabase().purchases.splice(index, 1);
   recordFinancialVoid("purchase", purchase, currentUser, reason, purchase.invoiceNumber || purchase.id);
   addAudit(currentUser, "purchase:void", purchase.invoiceNumber || purchase.id);
   return purchase;
 }
 
+/** @param {JsonObject} body @param {OperationalUser} currentUser */
 function createSale(body, currentUser) {
   const customerId = assertRecordId(body.customerId, "Customer id");
-  const customer = db.customers.find((item) => item.id === customerId);
+  const customer = requestDatabase().customers.find((/** @type {{id: string, name: string}} */ item) => item.id === customerId);
   if (!customer) throwError("Valid customer is required", 400);
 
   const items = normalizeSaleItems(body.items, currentUser, {
@@ -2094,16 +2806,16 @@ function createSale(body, currentUser) {
     allowExpiredOverride: body.allowExpiredOverride === true,
   });
   validateSaleInventory([...items, ...bonusItems]);
-  const total = roundMoney(items.reduce((sum, item) => sum + item.lineTotal, 0));
-  const initialPayment = moneyNumber(body.initialPaymentAmount) ?? 0;
+  const total = sumMoney(items.map(item => item.lineTotal));
+  const initialPayment = optionalMoney(body.initialPaymentAmount);
   if (initialPayment > total) throwError("Amount paid now cannot exceed invoice total", 400);
-  const remainingAfterInitialPayment = roundMoney(Math.max(total - initialPayment, 0));
+  const remainingAfterInitialPayment = Math.max(sumMoney([total, -initialPayment]), 0);
   const paymentMethod = normalizePaymentMethod(body.paymentMethod, remainingAfterInitialPayment > 0 ? "Credit / On Account" : "Cash");
   const dueDate = remainingAfterInitialPayment > 0 ? normalizeDateOnly(body.dueDate) : coerceDateOnly(body.dueDate || "") || "";
   const creditLimitWarning = customerCreditLimitWarning(customer.id, remainingAfterInitialPayment);
   const sale = {
     id: newId("sale"),
-    invoiceNumber: `INV-${db.settings.nextInvoice++}`,
+    invoiceNumber: `INV-${requestDatabase().settings.nextInvoice++}`,
     date: normalizeDateOnly(body.date),
     dueDate,
     customerId: customer.id,
@@ -2114,7 +2826,7 @@ function createSale(body, currentUser) {
     remainingBalance: total,
     paymentStatus: "Unpaid",
     paymentMethod,
-    deliveryStatus: ["Ready", "Scheduled", "Delivered"].includes(body.deliveryStatus) ? body.deliveryStatus : "Ready",
+    deliveryStatus: typeof body.deliveryStatus === "string" && ["Ready", "Scheduled", "Delivered"].includes(body.deliveryStatus) ? body.deliveryStatus : "Ready",
     notes: cleanText(body.notes || ""),
     paymentReceiptIds: [],
     deliveryReceiptIds: [],
@@ -2122,33 +2834,37 @@ function createSale(body, currentUser) {
     createdAt: new Date().toISOString(),
   };
   deductSaleItemsFromInventory([...items, ...bonusItems]);
-  db.sales.push(sale);
+  requestDatabase().sales.push(sale);
 
+  /** @type {import("./lib/backend-contracts").InvoiceCreationSource[]} */
+  const creationSources = [{ kind: "sale", id: sale.id }];
   if (initialPayment > 0) {
-    createCustomerPayment(sale.id, {
+    const payment = createCustomerPayment(sale.id, {
       amount: initialPayment,
+      date: initialPaymentDate(body.initialPaymentDate),
       method: normalizePaymentMethod(body.initialPaymentMethod, paymentMethod === "Credit / On Account" ? "Cash" : paymentMethod),
       accountId: body.accountId || defaultCashAccount().id,
       notes: "Initial invoice payment",
     }, currentUser);
+    creationSources.push({ kind: "customer-payment", id: payment.id });
   }
 
   recalculateSalePaymentStatus(sale);
   addAudit(currentUser, "sale:create", `${sale.invoiceNumber} ${customer.name}`);
-  return { sale, creditLimitWarning };
+  return { sale, creditLimitWarning, creationSources };
 }
 
 function updateSale(saleId, body, currentUser) {
-  const sale = db.sales.find((item) => item.id === saleId);
+  const sale = requestDatabase().sales.find((item) => item.id === saleId);
   if (!sale) throwError("Invoice not found", 404);
   requireOperationalRecordAccess(currentUser, sale, "invoice");
-  if (db.customerPayments.some((payment) => payment.saleId === sale.id)
-    || db.deliveryReceipts.some((receipt) => receipt.saleId === sale.id)) {
+  if (requestDatabase().customerPayments.some((payment) => payment.saleId === sale.id)
+    || requestDatabase().deliveryReceipts.some((receipt) => receipt.saleId === sale.id)) {
     throwError("A paid or delivered invoice cannot be edited. Void it with a reason and create a correcting invoice instead.", 409);
   }
 
   const customerId = assertRecordId(body.customerId, "Customer id");
-  const customer = db.customers.find((item) => item.id === customerId);
+  const customer = requestDatabase().customers.find((item) => item.id === customerId);
   if (!customer) throwError("Valid customer is required", 400);
 
   const restoredQuantities = quantitiesByMedicine([...(sale.items || []), ...(sale.bonusItems || [])]);
@@ -2161,8 +2877,8 @@ function updateSale(saleId, body, currentUser) {
     allowExpiredOverride: body.allowExpiredOverride === true,
   });
   validateSaleInventory([...items, ...bonusItems], restoredQuantities);
-  const total = roundMoney(items.reduce((sum, item) => sum + item.lineTotal, 0));
-  const paid = roundMoney(db.customerPayments.filter((payment) => payment.saleId === sale.id).reduce((sum, payment) => sum + payment.amount, 0));
+  const total = sumMoney(items.map(item => item.lineTotal));
+  const paid = sumMoney(requestDatabase().customerPayments.filter(payment => payment.saleId === sale.id).map(payment => payment.amount));
   if (paid > total) {
     throwError(`Invoice total cannot be lower than recorded payments of ${paid}. Delete or adjust payments first.`, 400);
   }
@@ -2190,11 +2906,11 @@ function updateSale(saleId, body, currentUser) {
 }
 
 function saleBonusRecord(saleId, bonusIndex, currentUser) {
-  const sale = db.sales.find((item) => item.id === saleId);
+  const sale = requestDatabase().sales.find((item) => item.id === saleId);
   if (!sale) throwError("Invoice not found", 404);
   requireOperationalRecordAccess(currentUser, sale, "invoice");
-  if (db.customerPayments.some((payment) => payment.saleId === sale.id)
-    || db.deliveryReceipts.some((receipt) => receipt.saleId === sale.id)) {
+  if (requestDatabase().customerPayments.some((payment) => payment.saleId === sale.id)
+    || requestDatabase().deliveryReceipts.some((receipt) => receipt.saleId === sale.id)) {
     throwError("Bonus lines on a paid or delivered invoice cannot be changed. Void the invoice and create a correction instead.", 409);
   }
   if (!Number.isInteger(bonusIndex) || bonusIndex < 0 || !sale.bonusItems?.[bonusIndex]) {
@@ -2206,15 +2922,15 @@ function saleBonusRecord(saleId, bonusIndex, currentUser) {
 function updateSaleBonusItem(saleId, bonusIndex, body, currentUser) {
   const { sale: sourceSale, bonus: previousBonus } = saleBonusRecord(saleId, bonusIndex, currentUser);
   const targetSaleId = assertRecordId(cleanText(body.invoiceId || saleId), "Invoice id");
-  const targetSale = db.sales.find((item) => item.id === targetSaleId);
+  const targetSale = requestDatabase().sales.find((item) => item.id === targetSaleId);
   if (!targetSale) throwError("Selected invoice not found", 404);
   requireOperationalRecordAccess(currentUser, targetSale, "invoice");
 
   const customerId = assertRecordId(body.customerId, "Customer id");
-  const customer = db.customers.find((item) => item.id === customerId);
+  const customer = requestDatabase().customers.find((item) => item.id === customerId);
   if (!customer) throwError("Valid customer / company is required", 400);
   const medicineId = assertRecordId(body.medicineId, "Medicine id");
-  const medicine = db.medicines.find((item) => item.id === medicineId);
+  const medicine = requestDatabase().medicines.find((item) => item.id === medicineId);
   if (!medicine) throwError("Valid bonus product is required", 400);
   const quantity = positiveNumber(body.quantity);
   if (!quantity) throwError("Valid bonus quantity is required", 400);
@@ -2231,7 +2947,7 @@ function updateSaleBonusItem(saleId, bonusIndex, body, currentUser) {
     throwError(`${medicine.name} batch ${medicine.batch} only has ${available} units available`, 409);
   }
 
-  const previousMedicine = db.medicines.find((item) => item.id === previousBonus.medicineId);
+  const previousMedicine = requestDatabase().medicines.find((item) => item.id === previousBonus.medicineId);
   if (previousMedicine) previousMedicine.stock += previousQuantity;
   medicine.stock -= quantity;
 
@@ -2269,7 +2985,7 @@ function updateSaleBonusItem(saleId, bonusIndex, body, currentUser) {
   if (sourceSale.id !== targetSale.id) {
     sourceSale.updatedBy = currentUser.id;
     sourceSale.updatedAt = new Date().toISOString();
-    const sourceCustomer = db.customers.find((item) => item.id === sourceSale.customerId);
+    const sourceCustomer = requestDatabase().customers.find((item) => item.id === sourceSale.customerId);
     if (sourceCustomer) syncSaleLinkedDocuments(sourceSale, sourceCustomer);
   }
 
@@ -2279,36 +2995,36 @@ function updateSaleBonusItem(saleId, bonusIndex, body, currentUser) {
 
 function deleteSaleBonusItem(saleId, bonusIndex, currentUser) {
   const { sale, bonus } = saleBonusRecord(saleId, bonusIndex, currentUser);
-  const medicine = db.medicines.find((item) => item.id === bonus.medicineId);
+  const medicine = requestDatabase().medicines.find((item) => item.id === bonus.medicineId);
   if (medicine) medicine.stock += Number(bonus.quantity || 0);
   sale.bonusItems.splice(bonusIndex, 1);
   sale.updatedBy = currentUser.id;
   sale.updatedAt = new Date().toISOString();
-  const customer = db.customers.find((item) => item.id === sale.customerId);
+  const customer = requestDatabase().customers.find((item) => item.id === sale.customerId);
   if (customer) syncSaleLinkedDocuments(sale, customer);
   addAudit(currentUser, "sale-bonus:delete", `${sale.invoiceNumber} ${bonus.name} x${bonus.quantity}`);
   return { sale, bonus };
 }
 
 function deleteSale(saleId, currentUser, reason = "Administrative void") {
-  const saleIndex = db.sales.findIndex((item) => item.id === saleId);
+  const saleIndex = requestDatabase().sales.findIndex((item) => item.id === saleId);
   if (saleIndex === -1) throwError("Invoice not found", 404);
 
-  const sale = db.sales[saleIndex];
+  const sale = requestDatabase().sales[saleIndex];
   requireOperationalRecordAccess(currentUser, sale, "invoice");
   restoreSaleItemsToInventory([...(sale.items || []), ...(sale.bonusItems || [])]);
 
-  const payments = db.customerPayments.filter((payment) => payment.saleId === sale.id);
+  const payments = requestDatabase().customerPayments.filter((payment) => payment.saleId === sale.id);
   for (const payment of payments) {
     recordFinancialVoid("customer-payment", payment, currentUser, reason, payment.receiptNumber);
     reverseAccountTransaction(payment.accountTransactionId);
   }
-  for (const receipt of db.deliveryReceipts.filter((receipt) => receipt.saleId === sale.id)) {
+  for (const receipt of requestDatabase().deliveryReceipts.filter((receipt) => receipt.saleId === sale.id)) {
     recordFinancialVoid("delivery-receipt", receipt, currentUser, reason, receipt.receiptNumber);
   }
-  db.customerPayments = db.customerPayments.filter((payment) => payment.saleId !== sale.id);
-  db.deliveryReceipts = db.deliveryReceipts.filter((receipt) => receipt.saleId !== sale.id);
-  db.sales.splice(saleIndex, 1);
+  requestDatabase().customerPayments = requestDatabase().customerPayments.filter((payment) => payment.saleId !== sale.id);
+  requestDatabase().deliveryReceipts = requestDatabase().deliveryReceipts.filter((receipt) => receipt.saleId !== sale.id);
+  requestDatabase().sales.splice(saleIndex, 1);
   recordFinancialVoid("sale", sale, currentUser, reason, sale.invoiceNumber);
   addAudit(currentUser, "sale:void", sale.invoiceNumber);
   return sale;
@@ -2323,7 +3039,7 @@ function normalizeSaleItems(rawItems, currentUser, options = {}) {
   for (const item of sourceItems) {
     assertPlainObject(item, "Sale item is invalid");
     const medicineId = assertRecordId(item.medicineId, "Medicine id");
-    const medicine = db.medicines.find((entry) => entry.id === medicineId);
+    const medicine = requestDatabase().medicines.find((entry) => entry.id === medicineId);
     if (!medicine) throwError("Sale includes an unknown medicine batch", 400);
     const quantity = positiveNumber(item.quantity);
     const unitPrice = item.unitPrice === undefined || item.unitPrice === "" ? medicine.price : moneyNumber(item.unitPrice);
@@ -2345,7 +3061,7 @@ function normalizeSaleItems(rawItems, currentUser, options = {}) {
       quantity,
       unitPrice,
       unitCost: medicine.cost,
-      lineTotal: roundMoney(quantity * unitPrice),
+      lineTotal: multiplyMoney(unitPrice, quantity),
     });
   }
 
@@ -2362,7 +3078,7 @@ function normalizeBonusItems(rawItems, currentUser, options = {}) {
   for (const item of sourceItems) {
     assertPlainObject(item, "Bonus item is invalid");
     const medicineId = assertRecordId(item.medicineId, "Medicine id");
-    const medicine = db.medicines.find((entry) => entry.id === medicineId);
+    const medicine = requestDatabase().medicines.find((entry) => entry.id === medicineId);
     if (!medicine) throwError("Bonus includes an unknown medicine batch", 400);
     const quantity = positiveNumber(item.quantity);
     if (!quantity) throwError("Valid bonus quantity is required", 400);
@@ -2391,7 +3107,7 @@ function normalizeBonusItems(rawItems, currentUser, options = {}) {
 function validateSaleInventory(items, availableAdjustments) {
   const requiredQuantities = quantitiesByMedicine(items);
   for (const [medicineId, requiredQuantity] of requiredQuantities.entries()) {
-    const medicine = db.medicines.find((entry) => entry.id === medicineId);
+    const medicine = requestDatabase().medicines.find((entry) => entry.id === medicineId);
     const available = medicine.stock + Number(availableAdjustments?.get(medicineId) || 0);
     if (available < requiredQuantity) {
       throwError(`${medicine.name} batch ${medicine.batch} only has ${available} units available`, 409);
@@ -2408,14 +3124,14 @@ function quantitiesByMedicine(items) {
 
 function restoreSaleItemsToInventory(items) {
   for (const item of items) {
-    const medicine = db.medicines.find((entry) => entry.id === item.medicineId);
+    const medicine = requestDatabase().medicines.find((entry) => entry.id === item.medicineId);
     if (medicine) medicine.stock += Number(item.quantity || 0);
   }
 }
 
 function deductSaleItemsFromInventory(items) {
   for (const item of items) {
-    const medicine = db.medicines.find((entry) => entry.id === item.medicineId);
+    const medicine = requestDatabase().medicines.find((entry) => entry.id === item.medicineId);
     medicine.stock -= Number(item.quantity || 0);
   }
 }
@@ -2437,13 +3153,13 @@ function syncSaleLinkedDocuments(sale, customer) {
     isBonus: true,
   }));
 
-  for (const payment of db.customerPayments.filter((item) => item.saleId === sale.id)) {
+  for (const payment of requestDatabase().customerPayments.filter((item) => item.saleId === sale.id)) {
     payment.customerId = customer.id;
     payment.invoiceTotal = sale.total;
-    payment.remainingBalance = roundMoney(Math.max(sale.total - Number(payment.totalPaidSoFar || payment.amount || 0), 0));
+    payment.remainingBalance = Math.max(sumMoney([sale.total, -(payment.totalPaidSoFar || payment.amount || 0)]), 0);
   }
 
-  for (const receipt of db.deliveryReceipts.filter((item) => item.saleId === sale.id)) {
+  for (const receipt of requestDatabase().deliveryReceipts.filter((item) => item.saleId === sale.id)) {
     receipt.customerId = customer.id;
     receipt.customerName = customer.name;
     receipt.total = sale.total;
@@ -2452,17 +3168,18 @@ function syncSaleLinkedDocuments(sale, customer) {
   }
 }
 
+/** @param {string} saleId @param {JsonObject} body @param {OperationalUser} currentUser */
 function createCustomerPayment(saleId, body, currentUser) {
-  const sale = db.sales.find((item) => item.id === saleId);
+  const sale = requestDatabase().sales.find((/** @type {import("./lib/backend-contracts").PaymentInvoice} */ item) => item.id === saleId);
   if (!sale) throwError("Invoice not found", 404);
   requireOperationalRecordAccess(currentUser, sale, "invoice");
-  const customer = db.customers.find((item) => item.id === sale.customerId);
+  const customer = requestDatabase().customers.find((/** @type {{id: string, name: string}} */ item) => item.id === sale.customerId);
   const amount = moneyNumber(body.amount);
   if (!amount || amount <= 0) throwError("Payment amount must be greater than zero", 400);
   const remaining = remainingBalance(sale);
   if (amount > remaining) throwError(`Payment cannot exceed remaining balance of ${remaining}`, 400);
   const account = requirePaymentAccount(body.accountId || defaultCashAccount().id, currentUser);
-  const receiptNumber = `RCPT-${db.settings.nextPaymentReceipt++}`;
+  const receiptNumber = `RCPT-${requestDatabase().settings.nextPaymentReceipt++}`;
 
   const payment = {
     id: newId("pay"),
@@ -2480,11 +3197,14 @@ function createCustomerPayment(saleId, body, currentUser) {
     receivedBy: currentUser.name,
     createdBy: currentUser.id,
     createdAt: new Date().toISOString(),
+    totalPaidSoFar: 0,
+    remainingBalance: 0,
+    accountTransactionId: "",
   };
 
-  const totalPaidSoFar = roundMoney(db.customerPayments.filter((item) => item.saleId === sale.id).reduce((sum, item) => sum + item.amount, 0) + amount);
+  const totalPaidSoFar = sumMoney([amount, ...requestDatabase().customerPayments.filter((/** @type {{saleId: string}} */ item) => item.saleId === sale.id).map((/** @type {{amount: number}} */ item) => item.amount)]);
   payment.totalPaidSoFar = totalPaidSoFar;
-  payment.remainingBalance = roundMoney(Math.max(sale.total - totalPaidSoFar, 0));
+  payment.remainingBalance = Math.max(sumMoney([sale.total, -totalPaidSoFar]), 0);
   payment.accountTransactionId = addAccountTransaction({
     accountId: account.id,
     date: payment.date,
@@ -2496,7 +3216,7 @@ function createCustomerPayment(saleId, body, currentUser) {
     createdBy: currentUser.id,
   });
 
-  db.customerPayments.push(payment);
+  requestDatabase().customerPayments.push(payment);
   sale.paymentReceiptIds.push(payment.id);
   recalculateSalePaymentStatus(sale);
   addAudit(currentUser, "customer-payment:create", `${receiptNumber} ${sale.invoiceNumber}`);
@@ -2504,17 +3224,17 @@ function createCustomerPayment(saleId, body, currentUser) {
 }
 
 function deleteCustomerPayment(paymentId, currentUser, reason = "Administrative void") {
-  const index = db.customerPayments.findIndex((item) => item.id === paymentId);
+  const index = requestDatabase().customerPayments.findIndex((item) => item.id === paymentId);
   if (index === -1) throwError("Payment receipt not found", 404);
 
-  const payment = db.customerPayments[index];
-  const saleForAuthorization = db.sales.find((item) => item.id === payment.saleId);
+  const payment = requestDatabase().customerPayments[index];
+  const saleForAuthorization = requestDatabase().sales.find((item) => item.id === payment.saleId);
   requireOperationalRecordAccess(currentUser, saleForAuthorization || payment, "payment receipt");
   reverseAccountTransaction(payment.accountTransactionId);
-  db.customerPayments.splice(index, 1);
+  requestDatabase().customerPayments.splice(index, 1);
   recordFinancialVoid("customer-payment", payment, currentUser, reason, payment.receiptNumber);
 
-  const sale = db.sales.find((item) => item.id === payment.saleId);
+  const sale = requestDatabase().sales.find((item) => item.id === payment.saleId);
   if (sale) {
     sale.paymentReceiptIds = (sale.paymentReceiptIds || []).filter((id) => id !== payment.id);
     recalculateSalePaymentStatus(sale);
@@ -2525,13 +3245,13 @@ function deleteCustomerPayment(paymentId, currentUser, reason = "Administrative 
 }
 
 function createDeliveryReceipt(saleId, body, currentUser) {
-  const sale = db.sales.find((item) => item.id === saleId);
+  const sale = requestDatabase().sales.find((item) => item.id === saleId);
   if (!sale) throwError("Invoice not found", 404);
   requireOperationalRecordAccess(currentUser, sale, "invoice");
-  const customer = db.customers.find((item) => item.id === sale.customerId);
+  const customer = requestDatabase().customers.find((item) => item.id === sale.customerId);
   const receipt = {
     id: newId("del"),
-    receiptNumber: `GDR-${db.settings.nextDeliveryReceipt++}`,
+    receiptNumber: `GDR-${requestDatabase().settings.nextDeliveryReceipt++}`,
     saleId: sale.id,
     invoiceNumber: sale.invoiceNumber,
     date: normalizeDateOnly(body.date),
@@ -2561,7 +3281,7 @@ function createDeliveryReceipt(saleId, body, currentUser) {
     createdBy: currentUser.id,
     createdAt: new Date().toISOString(),
   };
-  db.deliveryReceipts.push(receipt);
+  requestDatabase().deliveryReceipts.push(receipt);
   sale.deliveryReceiptIds.push(receipt.id);
   sale.deliveryStatus = "Delivered";
   addAudit(currentUser, "delivery-receipt:create", `${receipt.receiptNumber} ${sale.invoiceNumber}`);
@@ -2569,16 +3289,16 @@ function createDeliveryReceipt(saleId, body, currentUser) {
 }
 
 function deleteDeliveryReceipt(receiptId, currentUser, reason = "Administrative void") {
-  const index = db.deliveryReceipts.findIndex((item) => item.id === receiptId);
+  const index = requestDatabase().deliveryReceipts.findIndex((item) => item.id === receiptId);
   if (index === -1) throwError("Delivery receipt not found", 404);
 
-  const receipt = db.deliveryReceipts[index];
-  const saleForAuthorization = db.sales.find((item) => item.id === receipt.saleId);
+  const receipt = requestDatabase().deliveryReceipts[index];
+  const saleForAuthorization = requestDatabase().sales.find((item) => item.id === receipt.saleId);
   requireOperationalRecordAccess(currentUser, saleForAuthorization || receipt, "delivery receipt");
-  db.deliveryReceipts.splice(index, 1);
+  requestDatabase().deliveryReceipts.splice(index, 1);
   recordFinancialVoid("delivery-receipt", receipt, currentUser, reason, receipt.receiptNumber);
 
-  const sale = db.sales.find((item) => item.id === receipt.saleId);
+  const sale = requestDatabase().sales.find((item) => item.id === receipt.saleId);
   if (sale) {
     sale.deliveryReceiptIds = (sale.deliveryReceiptIds || []).filter((id) => id !== receipt.id);
     if (!sale.deliveryReceiptIds.length && sale.deliveryStatus === "Delivered") sale.deliveryStatus = "Ready";
@@ -2589,16 +3309,16 @@ function deleteDeliveryReceipt(receiptId, currentUser, reason = "Administrative 
 }
 
 function createSupplierPayment(purchaseId, body, currentUser) {
-  const purchase = db.purchases.find((item) => item.id === purchaseId);
+  const purchase = requestDatabase().purchases.find((item) => item.id === purchaseId);
   if (!purchase) throwError("Purchase invoice not found", 404);
-  const supplier = db.suppliers.find((item) => item.id === purchase.supplierId);
+  const supplier = requestDatabase().suppliers.find((item) => item.id === purchase.supplierId);
   const amount = moneyNumber(body.amount);
   if (!amount || amount <= 0) throwError("Payment amount must be greater than zero", 400);
   if (amount > purchase.remainingBalance) throwError("Supplier payment cannot exceed remaining purchase balance", 400);
   const account = requireAccount(body.accountId || defaultCashAccount().id);
   const payment = {
     id: newId("spay"),
-    voucherNumber: `SPV-${db.settings.nextSupplierPayment++}`,
+    voucherNumber: `SPV-${requestDatabase().settings.nextSupplierPayment++}`,
     date: normalizeDateOnly(body.date),
     purchaseId,
     supplierId: purchase.supplierId,
@@ -2622,8 +3342,8 @@ function createSupplierPayment(purchaseId, body, currentUser) {
     amount: -amount,
     createdBy: currentUser.id,
   });
-  db.supplierPayments.push(payment);
-  purchase.paidAmount = roundMoney((purchase.paidAmount || 0) + amount);
+  requestDatabase().supplierPayments.push(payment);
+  purchase.paidAmount = sumMoney([purchase.paidAmount || 0, amount]);
   recalculatePurchasePaymentStatus(purchase);
   payment.totalPaidSoFar = purchase.paidAmount;
   payment.remainingBalance = purchase.remainingBalance;
@@ -2632,17 +3352,17 @@ function createSupplierPayment(purchaseId, body, currentUser) {
 }
 
 function deleteSupplierPayment(paymentId, currentUser, reason = "Administrative void") {
-  const index = db.supplierPayments.findIndex((item) => item.id === paymentId);
+  const index = requestDatabase().supplierPayments.findIndex((item) => item.id === paymentId);
   if (index === -1) throwError("Supplier payment voucher not found", 404);
 
-  const payment = db.supplierPayments[index];
+  const payment = requestDatabase().supplierPayments[index];
   reverseAccountTransaction(payment.accountTransactionId);
-  db.supplierPayments.splice(index, 1);
+  requestDatabase().supplierPayments.splice(index, 1);
   recordFinancialVoid("supplier-payment", payment, currentUser, reason, payment.voucherNumber);
 
-  const purchase = db.purchases.find((item) => item.id === payment.purchaseId);
+  const purchase = requestDatabase().purchases.find((item) => item.id === payment.purchaseId);
   if (purchase) {
-    purchase.paidAmount = roundMoney(Math.max((purchase.paidAmount || 0) - payment.amount, 0));
+    purchase.paidAmount = Math.max(sumMoney([purchase.paidAmount || 0, -payment.amount]), 0);
     recalculatePurchasePaymentStatus(purchase);
   }
 
@@ -2658,10 +3378,10 @@ function createExpense(body, currentUser, source = "expense") {
   const description = cleanText(body.description || body.category || "");
   if (!description) throwError("Expense description is required", 400);
   const category = cleanText(body.category || (source === "salary" ? "Salaries" : "Other expenses"));
-  if (!db.expenseCategories.includes(category)) db.expenseCategories.push(category);
+  if (!requestDatabase().expenseCategories.includes(category)) requestDatabase().expenseCategories.push(category);
   const expense = {
     id: newId("exp"),
-    expenseNumber: `EXP-${db.settings.nextExpense++}`,
+    expenseNumber: `EXP-${requestDatabase().settings.nextExpense++}`,
     date: normalizeDateOnly(body.date),
     category,
     description,
@@ -2687,18 +3407,18 @@ function createExpense(body, currentUser, source = "expense") {
     amount: -amount,
     createdBy: currentUser.id,
   });
-  db.expenses.push(expense);
+  requestDatabase().expenses.push(expense);
   addAudit(currentUser, "expense:create", `${expense.expenseNumber} ${description}`);
   return expense;
 }
 
 function updateExpense(expenseId, body, currentUser) {
-  const expense = db.expenses.find((item) => item.id === expenseId);
+  const expense = requestDatabase().expenses.find((item) => item.id === expenseId);
   if (!expense) throwError("Expense not found", 404);
-  if (expense.source === "salary" || db.salaryPayments.some((salary) => salary.expenseId === expense.id)) {
+  if (expense.source === "salary" || requestDatabase().salaryPayments.some((salary) => salary.expenseId === expense.id)) {
     throwError("Salary-linked expenses must be corrected through the protected payroll workflow", 409);
   }
-  const transaction = db.accountTransactions.find((item) => item.id === expense.accountTransactionId);
+  const transaction = requestDatabase().accountTransactions.find((item) => item.id === expense.accountTransactionId);
   if (!transaction || transaction.reversed || transaction.sourceId !== expense.id || transaction.amount !== -expense.amount
     || transaction.accountId !== expense.paidFromAccountId) {
     throwError("Expense posting is inconsistent; reconcile it before editing", 409);
@@ -2719,26 +3439,26 @@ function updateExpense(expenseId, body, currentUser) {
   // Amend the same posting, then derive both old/new account balances from the ledger.
   Object.assign(transaction, { accountId: account.id, accountName: account.name, date,
     description: `${expense.expenseNumber} ${description}`, amount: -amount });
-  updateAccountBalances(db);
+  updateAccountBalances(requestDatabase());
   addAudit(currentUser, "expense:update", `${expense.expenseNumber} before=${before} after=${JSON.stringify(expense)}`);
   return expense;
 }
 
 function deleteExpense(expenseId, currentUser, options = {}) {
-  const index = db.expenses.findIndex((item) => item.id === expenseId);
+  const index = requestDatabase().expenses.findIndex((item) => item.id === expenseId);
   if (index === -1) throwError("Expense not found", 404);
 
-  const expense = db.expenses[index];
+  const expense = requestDatabase().expenses[index];
   reverseAccountTransaction(expense.accountTransactionId);
-  db.expenses.splice(index, 1);
+  requestDatabase().expenses.splice(index, 1);
   recordFinancialVoid("expense", expense, currentUser, options.reason || "Administrative void", expense.expenseNumber);
 
   if (expense.source === "salary" && !options.skipSalaryRemoval) {
-    for (const salary of db.salaryPayments.filter((item) => item.expenseId === expense.id)) {
+    for (const salary of requestDatabase().salaryPayments.filter((item) => item.expenseId === expense.id)) {
       recordFinancialVoid("salary-payment", salary, currentUser, options.reason || "Administrative void", `${salary.employeeName} ${salary.month}`);
       addAudit(currentUser, "salary:void", `${salary.employeeName} ${salary.month}`);
     }
-    db.salaryPayments = db.salaryPayments.filter((salary) => salary.expenseId !== expense.id);
+    requestDatabase().salaryPayments = requestDatabase().salaryPayments.filter((salary) => salary.expenseId !== expense.id);
   }
 
   addAudit(currentUser, "expense:void", expense.expenseNumber);
@@ -2746,14 +3466,14 @@ function deleteExpense(expenseId, currentUser, options = {}) {
 }
 
 function createSalaryPayment(body, currentUser) {
-  const baseSalary = moneyNumber(body.baseSalary) ?? 0;
-  const deductions = moneyNumber(body.deductions) ?? 0;
-  const bonuses = moneyNumber(body.bonuses) ?? 0;
-  const advances = moneyNumber(body.advances) ?? 0;
+  const baseSalary = optionalMoney(body.baseSalary);
+  const deductions = optionalMoney(body.deductions);
+  const bonuses = optionalMoney(body.bonuses);
+  const advances = optionalMoney(body.advances);
   if ([baseSalary, deductions, bonuses, advances].some((amount) => amount < 0)) {
     throwError("Salary components cannot be negative", 400);
   }
-  const netPaid = roundMoney(baseSalary + bonuses - deductions - advances);
+  const netPaid = sumMoney([baseSalary, bonuses, -deductions, -advances]);
   if (body.netPaidAmount !== undefined && body.netPaidAmount !== null && body.netPaidAmount !== "") {
     const submittedNetPaid = moneyNumber(body.netPaidAmount);
     if (submittedNetPaid === null || submittedNetPaid !== netPaid) {
@@ -2765,7 +3485,7 @@ function createSalaryPayment(body, currentUser) {
   const employeeName = cleanText(body.employeeName || "");
   const month = normalizePayrollMonth(body.month || dateOnly().slice(0, 7));
   if (!employeeName) throwError("Employee name is required", 400);
-  if (db.salaryPayments.some((item) => item.month === month
+  if (requestDatabase().salaryPayments.some((item) => item.month === month
     && String(item.employeeName || "").toLowerCase() === employeeName.toLowerCase())) {
     throwError("A salary payment for this employee and month already exists. Void it with a reason before recording a correction.", 409);
   }
@@ -2786,7 +3506,7 @@ function createSalaryPayment(body, currentUser) {
     createdBy: currentUser.id,
     createdAt: new Date().toISOString(),
   };
-  db.salaryPayments.push(salary);
+  requestDatabase().salaryPayments.push(salary);
   const expense = createExpense({
     date: salary.date,
     category: "Salaries",
@@ -2802,14 +3522,14 @@ function createSalaryPayment(body, currentUser) {
 }
 
 function deleteSalaryPayment(salaryId, currentUser, reason = "Administrative void") {
-  const index = db.salaryPayments.findIndex((item) => item.id === salaryId);
+  const index = requestDatabase().salaryPayments.findIndex((item) => item.id === salaryId);
   if (index === -1) throwError("Salary payment not found", 404);
 
-  const salary = db.salaryPayments[index];
-  if (salary.expenseId && db.expenses.some((expense) => expense.id === salary.expenseId)) {
+  const salary = requestDatabase().salaryPayments[index];
+  if (salary.expenseId && requestDatabase().expenses.some((expense) => expense.id === salary.expenseId)) {
     deleteExpense(salary.expenseId, currentUser, { skipSalaryRemoval: true, reason });
   }
-  db.salaryPayments.splice(index, 1);
+  requestDatabase().salaryPayments.splice(index, 1);
   recordFinancialVoid("salary-payment", salary, currentUser, reason, `${salary.employeeName} ${salary.month}`);
   addAudit(currentUser, "salary:void", `${salary.employeeName} ${salary.month}`);
   return salary;
@@ -2842,13 +3562,13 @@ function createWithdrawal(body, currentUser) {
     amount: -amount,
     createdBy: currentUser.id,
   });
-  db.withdrawals.push(withdrawal);
+  requestDatabase().withdrawals.push(withdrawal);
   addAudit(currentUser, "withdrawal:create", `${withdrawal.type} ${amount}`);
   return withdrawal;
 }
 
 function updateWithdrawal(withdrawalId, body, currentUser) {
-  const withdrawal = db.withdrawals.find(item => item.id === withdrawalId);
+  const withdrawal = requestDatabase().withdrawals.find(item => item.id === withdrawalId);
   if (!withdrawal) throwError("Withdrawal not found", 404);
   const posting = requireBankingPosting(withdrawal.accountTransactionId, withdrawal.id, "withdrawal", withdrawal.accountId, -withdrawal.amount);
   const amount = moneyNumber(body.amount);
@@ -2861,13 +3581,13 @@ function updateWithdrawal(withdrawalId, body, currentUser) {
   Object.assign(withdrawal, values);
   Object.assign(posting, { date: values.date, accountId: account.id, accountName: account.name,
     amount: -amount, description: `${values.type} ${values.withdrawnBy}` });
-  updateAccountBalances(db);
+  updateAccountBalances(requestDatabase());
   addAudit(currentUser, "withdrawal:update", `before=${before} after=${JSON.stringify({ ...withdrawal, posting })}`);
   return withdrawal;
 }
 
 function requireBankingPosting(id, sourceId, source, accountId, amount) {
-  const posting = db.accountTransactions.find(item => item.id === id);
+  const posting = requestDatabase().accountTransactions.find(item => item.id === id);
   if (!posting || posting.reversed || posting.sourceId !== sourceId || posting.source !== source
     || posting.accountId !== accountId || posting.amount !== amount
     || posting.type !== (amount < 0 ? "withdrawal" : "deposit")) {
@@ -2877,12 +3597,12 @@ function requireBankingPosting(id, sourceId, source, accountId, amount) {
 }
 
 function deleteWithdrawal(withdrawalId, currentUser, reason = "Administrative void") {
-  const index = db.withdrawals.findIndex((item) => item.id === withdrawalId);
+  const index = requestDatabase().withdrawals.findIndex((item) => item.id === withdrawalId);
   if (index === -1) throwError("Withdrawal not found", 404);
 
-  const withdrawal = db.withdrawals[index];
+  const withdrawal = requestDatabase().withdrawals[index];
   reverseAccountTransaction(withdrawal.accountTransactionId);
-  db.withdrawals.splice(index, 1);
+  requestDatabase().withdrawals.splice(index, 1);
   recordFinancialVoid("withdrawal", withdrawal, currentUser, reason, withdrawal.id);
   addAudit(currentUser, "withdrawal:void", `${withdrawal.type} ${withdrawal.amount}`);
   return withdrawal;
@@ -2894,7 +3614,7 @@ function createBankAccount(body, currentUser) {
     id: newId("acct"),
     name: cleanText(body.name),
     type: body.type === "Cashbox" ? "Cashbox" : "Bank",
-    openingBalance: moneyNumber(body.openingBalance) ?? 0,
+    openingBalance: optionalMoney(body.openingBalance),
     currentBalance: 0,
     totalDeposits: 0,
     totalWithdrawals: 0,
@@ -2904,14 +3624,14 @@ function createBankAccount(body, currentUser) {
     active: true,
     createdAt: new Date().toISOString(),
   };
-  db.bankAccounts.push(account);
-  updateAccountBalances(db);
+  requestDatabase().bankAccounts.push(account);
+  updateAccountBalances(requestDatabase());
   addAudit(currentUser, "bank-account:create", account.name);
   return account;
 }
 
 function adjustBankAccount(accountId, body, currentUser) {
-  const account = db.bankAccounts.find((item) => item.id === accountId);
+  const account = requestDatabase().bankAccounts.find((item) => item.id === accountId);
   if (!account) throwError("Bank account not found", 404);
   const amount = signedMoneyNumber(body.adjustmentAmount);
   const reason = cleanText(body.reason || "");
@@ -2934,18 +3654,18 @@ function adjustBankAccount(accountId, body, currentUser) {
 }
 
 function deleteBankAccount(accountId, currentUser) {
-  const index = db.bankAccounts.findIndex((item) => item.id === accountId);
+  const index = requestDatabase().bankAccounts.findIndex((item) => item.id === accountId);
   if (index === -1) throwError("Bank account not found", 404);
 
-  const account = db.bankAccounts[index];
+  const account = requestDatabase().bankAccounts[index];
   if (["acct-cashbox", "acct-al-nouran", "acct-jumhouria"].includes(account.id)) {
     throwError("Default cashbox and bank accounts cannot be deleted.", 400);
   }
-  if (db.accountTransactions.some((transaction) => transaction.accountId === account.id && !transaction.reversed)) {
+  if (requestDatabase().accountTransactions.some((transaction) => transaction.accountId === account.id && !transaction.reversed)) {
     throwError("This account has active transactions. Delete or reverse those records first.", 400);
   }
 
-  db.bankAccounts.splice(index, 1);
+  requestDatabase().bankAccounts.splice(index, 1);
   addAudit(currentUser, "bank-account:delete", account.name);
   return account;
 }
@@ -2958,7 +3678,7 @@ function createInternalTransfer(body, currentUser) {
   if (!amount || amount <= 0) throwError("Transfer amount must be greater than zero", 400);
   const transfer = {
     id: newId("trf"),
-    transferNumber: `TRF-${db.settings.nextTransfer++}`,
+    transferNumber: `TRF-${requestDatabase().settings.nextTransfer++}`,
     date: normalizeDateOnly(body.date),
     fromAccountId: from.id,
     fromAccountName: from.name,
@@ -2989,13 +3709,13 @@ function createInternalTransfer(body, currentUser) {
     amount,
     createdBy: currentUser.id,
   });
-  db.internalTransfers.push(transfer);
+  requestDatabase().internalTransfers.push(transfer);
   addAudit(currentUser, "transfer:create", `${from.name} -> ${to.name}`);
   return transfer;
 }
 
 function updateInternalTransfer(transferId, body, currentUser) {
-  const transfer = db.internalTransfers.find(item => item.id === transferId);
+  const transfer = requestDatabase().internalTransfers.find(item => item.id === transferId);
   if (!transfer) throwError("Internal transfer not found", 404);
   const out = requireBankingPosting(transfer.outTransactionId, transfer.id, "internal_transfer", transfer.fromAccountId, -transfer.amount);
   const incoming = requireBankingPosting(transfer.inTransactionId, transfer.id, "internal_transfer", transfer.toAccountId, transfer.amount);
@@ -3013,19 +3733,19 @@ function updateInternalTransfer(transferId, body, currentUser) {
     description: `${transfer.transferNumber} to ${to.name}` });
   Object.assign(incoming, { date, accountId: to.id, accountName: to.name, amount,
     description: `${transfer.transferNumber} from ${from.name}` });
-  updateAccountBalances(db);
+  updateAccountBalances(requestDatabase());
   addAudit(currentUser, "transfer:update", `before=${before} after=${JSON.stringify({ ...transfer, postings: [out, incoming] })}`);
   return transfer;
 }
 
 function deleteInternalTransfer(transferId, currentUser, reason = "Administrative void") {
-  const index = db.internalTransfers.findIndex((item) => item.id === transferId);
+  const index = requestDatabase().internalTransfers.findIndex((item) => item.id === transferId);
   if (index === -1) throwError("Internal transfer not found", 404);
 
-  const transfer = db.internalTransfers[index];
+  const transfer = requestDatabase().internalTransfers[index];
   reverseAccountTransaction(transfer.outTransactionId);
   reverseAccountTransaction(transfer.inTransactionId);
-  db.internalTransfers.splice(index, 1);
+  requestDatabase().internalTransfers.splice(index, 1);
   recordFinancialVoid("internal-transfer", transfer, currentUser, reason, transfer.transferNumber);
   addAudit(currentUser, "transfer:void", transfer.transferNumber);
   return transfer;
@@ -3046,43 +3766,49 @@ function addAccountTransaction({ accountId, date, type, source, sourceId, descri
     createdBy,
     createdAt: new Date().toISOString(),
   };
-  db.accountTransactions.push(transaction);
-  updateAccountBalances(db);
+  requestDatabase().accountTransactions.push(transaction);
+  updateAccountBalances(requestDatabase());
   return transaction.id;
 }
 
 function reverseAccountTransaction(transactionId) {
-  const transaction = db.accountTransactions.find((item) => item.id === transactionId);
+  const transaction = requestDatabase().accountTransactions.find((item) => item.id === transactionId);
   if (!transaction) return;
   transaction.reversed = true;
-  updateAccountBalances(db);
+  updateAccountBalances(requestDatabase());
 }
 
 function updateAccountBalances(source) {
   if (!source.bankAccounts) return;
   for (const account of source.bankAccounts) {
-    const transactionTotals = accountTransactionTotals(source, account.id);
-    const deposits = Math.max(transactionTotals.deposits + (signedMoneyNumber(account.depositAdjustment) ?? 0), 0);
-    const withdrawals = Math.max(transactionTotals.withdrawals + (signedMoneyNumber(account.withdrawalAdjustment) ?? 0), 0);
-    const balanceAdjustment = signedMoneyNumber(account.balanceAdjustment) ?? 0;
-    account.totalDeposits = roundMoney(deposits);
-    account.totalWithdrawals = roundMoney(withdrawals);
-    account.currentBalance = roundMoney((account.openingBalance || 0) + deposits - withdrawals + balanceAdjustment);
+    const totals = accountTransactionTotals(source, account.id);
+    const deposits = totals.deposits + requiredMillimes(account.depositAdjustment ?? 0);
+    const withdrawals = totals.withdrawals + requiredMillimes(account.withdrawalAdjustment ?? 0);
+    const positiveDeposits = deposits > 0n ? deposits : 0n;
+    const positiveWithdrawals = withdrawals > 0n ? withdrawals : 0n;
+    account.totalDeposits = amountNumber(positiveDeposits);
+    account.totalWithdrawals = amountNumber(positiveWithdrawals);
+    account.currentBalance = amountNumber(requiredMillimes(account.openingBalance ?? 0) + positiveDeposits
+      - positiveWithdrawals + requiredMillimes(account.balanceAdjustment ?? 0));
   }
 }
 
 function accountTransactionTotals(source, accountId) {
-  const transactions = (source.accountTransactions || []).filter((item) => item.accountId === accountId && !item.reversed);
-  return {
-    deposits: roundMoney(transactions.filter((item) => item.amount > 0).reduce((sum, item) => sum + item.amount, 0)),
-    withdrawals: roundMoney(transactions.filter((item) => item.amount < 0).reduce((sum, item) => sum + Math.abs(item.amount), 0)),
-  };
+  let deposits = 0n;
+  let withdrawals = 0n;
+  for (const item of source.accountTransactions ?? []) {
+    if (item.accountId !== accountId || item.reversed) continue;
+    const value = requiredMillimes(item.amount);
+    if (value > 0n) deposits += value;
+    else withdrawals -= value;
+  }
+  return { deposits, withdrawals };
 }
 
-function recalculateSalePaymentStatus(sale, source = db) {
-  const paid = (source.customerPayments || []).filter((payment) => payment.saleId === sale.id).reduce((sum, payment) => sum + payment.amount, 0);
-  sale.totalPaid = roundMoney(paid);
-  sale.remainingBalance = roundMoney(Math.max((sale.total || 0) - sale.totalPaid, 0));
+function recalculateSalePaymentStatus(sale, source = requestDatabase()) {
+  const paid = sumMoney((source.customerPayments || []).filter(payment => payment.saleId === sale.id).map(payment => payment.amount));
+  sale.totalPaid = paid;
+  sale.remainingBalance = Math.max(sumMoney([sale.total || 0, -sale.totalPaid]), 0);
   if (sale.remainingBalance <= 0 && sale.total > 0) sale.paymentStatus = "Paid";
   else if (sale.totalPaid > 0) sale.paymentStatus = "Partially Paid";
   else sale.paymentStatus = "Unpaid";
@@ -3090,7 +3816,7 @@ function recalculateSalePaymentStatus(sale, source = db) {
 
 function recalculatePurchasePaymentStatus(purchase) {
   purchase.paidAmount = roundMoney(purchase.paidAmount || 0);
-  purchase.remainingBalance = roundMoney(Math.max((purchase.total || 0) - purchase.paidAmount, 0));
+  purchase.remainingBalance = Math.max(sumMoney([purchase.total || 0, -purchase.paidAmount]), 0);
   if (purchase.remainingBalance <= 0 && purchase.total > 0) purchase.paymentStatus = "Paid";
   else if (purchase.paidAmount > 0) purchase.paymentStatus = "Partially Paid";
   else purchase.paymentStatus = "Unpaid";
@@ -3102,14 +3828,14 @@ function remainingBalance(sale) {
 }
 
 function defaultCashAccount() {
-  const account = db.bankAccounts.find((item) => item.id === "acct-cashbox") || db.bankAccounts.find((item) => item.type === "Cashbox") || db.bankAccounts[0];
+  const account = requestDatabase().bankAccounts.find((item) => item.id === "acct-cashbox") || requestDatabase().bankAccounts.find((item) => item.type === "Cashbox") || requestDatabase().bankAccounts[0];
   if (!account) throwError("No cashbox or bank account is configured", 400);
   return account;
 }
 
 function requireAccount(id) {
   const accountId = assertRecordId(id, "Bank account id");
-  const account = db.bankAccounts.find((item) => item.id === accountId && item.active !== false);
+  const account = requestDatabase().bankAccounts.find((item) => item.id === accountId && item.active !== false);
   if (!account) throwError("Valid cashbox or bank account is required", 400);
   return account;
 }
@@ -3142,20 +3868,17 @@ function normalizePayrollMonth(value) {
 }
 
 function customerOutstandingBalance(customerId, options = {}) {
-  return roundMoney(db.sales
-    .filter((sale) => sale.customerId === customerId && sale.id !== options.excludeSaleId)
-    .reduce((sum, sale) => {
-      recalculateSalePaymentStatus(sale);
-      return sum + Number(sale.remainingBalance || 0);
-    }, 0));
+  return sumMoney(requestDatabase().sales
+    .filter(sale => sale.customerId === customerId && sale.id !== options.excludeSaleId)
+    .map(sale => remainingBalance(sale)));
 }
 
 function customerCreditLimitWarning(customerId, additionalDebt = 0, options = {}) {
-  const customer = db.customers.find((item) => item.id === customerId);
+  const customer = requestDatabase().customers.find((item) => item.id === customerId);
   const creditLimit = moneyNumber(customer?.creditLimit) ?? 0;
   if (!customer || creditLimit <= 0 || additionalDebt <= 0) return null;
   const currentOutstanding = customerOutstandingBalance(customerId, options);
-  const projectedOutstanding = roundMoney(currentOutstanding + additionalDebt);
+  const projectedOutstanding = sumMoney([currentOutstanding, additionalDebt]);
   if (projectedOutstanding <= creditLimit) return null;
   return {
     customerId,
@@ -3164,7 +3887,7 @@ function customerCreditLimitWarning(customerId, additionalDebt = 0, options = {}
     currentOutstanding,
     addedDebt: roundMoney(additionalDebt),
     projectedOutstanding,
-    exceededBy: roundMoney(projectedOutstanding - creditLimit),
+    exceededBy: sumMoney([projectedOutstanding, -creditLimit]),
   };
 }
 
@@ -3174,7 +3897,7 @@ function normalizeMedicine(body, existingId, existingCreatedAt) {
     if (!String(body[field] || "").trim()) throwError(`${field} is required`, 400);
   }
   const supplierId = assertRecordId(body.supplierId, "Supplier id");
-  if (!db.suppliers.some((supplier) => supplier.id === supplierId)) {
+  if (!requestDatabase().suppliers.some((supplier) => supplier.id === supplierId)) {
     throwError("Valid supplier is required", 400);
   }
   return {
@@ -3188,8 +3911,8 @@ function normalizeMedicine(body, existingId, existingCreatedAt) {
     location: cleanText(body.location || ""),
     stock: nonNegativeNumber(body.stock),
     reorderLevel: nonNegativeNumber(body.reorderLevel),
-    cost: moneyNumber(body.cost) ?? 0,
-    price: moneyNumber(body.price) ?? 0,
+    cost: optionalMoney(body.cost),
+    price: optionalMoney(body.price),
     expiry: normalizeDateOnly(body.expiry),
     createdAt: existingCreatedAt || body.createdAt || new Date().toISOString(),
   };
@@ -3207,10 +3930,10 @@ function normalizePartner(body, prefix, existing = {}) {
     createdAt: existing.createdAt || new Date().toISOString(),
   };
   if (prefix === "customer") {
-    partner.creditLimit = moneyNumber(body.creditLimit) ?? 0;
+    partner.creditLimit = optionalMoney(body.creditLimit);
     const rawMedicalRepId = body.medicalRepId ?? existing.medicalRepId ?? "";
     const medicalRepId = rawMedicalRepId ? assertRecordId(rawMedicalRepId, "Medical rep id") : "";
-    if (medicalRepId && !db.medicalReps.some((medicalRep) => medicalRep.id === medicalRepId)) {
+    if (medicalRepId && !requestDatabase().medicalReps.some((medicalRep) => medicalRep.id === medicalRepId)) {
       throwError("Selected medical rep was not found", 400);
     }
     partner.medicalRepId = medicalRepId;
@@ -3252,7 +3975,7 @@ function normalizeMedicalRepRecord(medicalRep) {
 
 function assignCustomersToMedicalRep(medicalRepId, customerIds) {
   const requested = new Set(validatedMedicalRepCustomerIds(customerIds));
-  for (const customer of db.customers) {
+  for (const customer of requestDatabase().customers) {
     if (customer.medicalRepId === medicalRepId && !requested.has(customer.id)) customer.medicalRepId = "";
     if (requested.has(customer.id)) customer.medicalRepId = medicalRepId;
   }
@@ -3261,19 +3984,19 @@ function assignCustomersToMedicalRep(medicalRepId, customerIds) {
 function validatedMedicalRepCustomerIds(customerIds) {
   if (!Array.isArray(customerIds) || customerIds.length > 500) throwError("Customer selection is invalid", 400);
   const requestedIds = [...new Set(customerIds.map((id) => assertRecordId(id, "Customer id")))];
-  const missingId = requestedIds.find((customerId) => !db.customers.some((customer) => customer.id === customerId));
+  const missingId = requestedIds.find((customerId) => !requestDatabase().customers.some((customer) => customer.id === customerId));
   if (missingId) throwError("One or more selected customers were not found", 400);
   return requestedIds;
 }
 
 function requireMedicalRep(medicalRepId) {
-  const medicalRep = db.medicalReps.find((item) => item.id === assertRecordId(medicalRepId, "Medical rep id"));
+  const medicalRep = requestDatabase().medicalReps.find((item) => item.id === assertRecordId(medicalRepId, "Medical rep id"));
   if (!medicalRep) throwError("Medical rep not found", 404);
   return medicalRep;
 }
 
 function requireCustomer(customerId) {
-  const customer = db.customers.find((item) => item.id === assertRecordId(customerId, "Customer id"));
+  const customer = requestDatabase().customers.find((item) => item.id === assertRecordId(customerId, "Customer id"));
   if (!customer) throwError("Customer not found", 404);
   return customer;
 }
@@ -3299,11 +4022,11 @@ function normalizeProfitPartnerRecord(partner) {
 
 function normalizePartnerProductLink(body, partnerId, existing = {}) {
   const medicineId = assertRecordId(body.medicineId || body.productId || existing.medicineId || "", "Medicine id");
-  const medicine = db.medicines.find((item) => item.id === medicineId);
+  const medicine = requestDatabase().medicines.find((item) => item.id === medicineId);
   if (!medicine) throwError("Valid medicine is required", 400);
   const percentage = percentageNumber(body.percentage ?? existing.percentage);
   if (!percentage || percentage <= 0 || percentage > 100) throwError("Partner percentage must be between 0 and 100", 400);
-  const duplicate = db.partnerProductLinks.find((link) => link.partnerId === partnerId && link.medicineId === medicine.id && link.id !== existing.id);
+  const duplicate = requestDatabase().partnerProductLinks.find((link) => link.partnerId === partnerId && link.medicineId === medicine.id && link.id !== existing.id);
   if (duplicate) throwError("This product is already linked to this partner", 409);
   return normalizePartnerProductLinkRecord({
     id: existing.id || newId("plink"),
@@ -3328,7 +4051,7 @@ function normalizePartnerProductLinkRecord(link) {
 function ensureUniqueProfitPartnerName(name, partnerId = "") {
   const normalized = String(name || "").trim().toLowerCase();
   if (!normalized) throwError("Partner name is required", 400);
-  if (db.partners.some((partner) => partner.id !== partnerId && partner.name.toLowerCase() === normalized)) {
+  if (requestDatabase().partners.some((partner) => partner.id !== partnerId && partner.name.toLowerCase() === normalized)) {
     throwError("A partner with this name already exists", 409);
   }
 }
@@ -3362,14 +4085,14 @@ function normalizeVendorRecord(vendor) {
 function ensureUniqueVendorName(name, vendorId = "") {
   const normalized = String(name || "").trim().toLowerCase();
   if (!normalized) throwError("Vendor name is required", 400);
-  if (db.vendors.some((vendor) => vendor.id !== vendorId && vendor.name.toLowerCase() === normalized)) {
+  if (requestDatabase().vendors.some((vendor) => vendor.id !== vendorId && vendor.name.toLowerCase() === normalized)) {
     throwError("A vendor with this name already exists", 409);
   }
 }
 
 function requireVendor(vendorId, options = {}) {
   const id = assertRecordId(vendorId, "Vendor id");
-  const vendor = db.vendors.find((item) => item.id === id);
+  const vendor = requestDatabase().vendors.find((item) => item.id === id);
   if (!vendor) throwError("Vendor is required", 400);
   if (vendor.active === false && !options.allowInactive) {
     throwError("This vendor is inactive. Reactivate it or choose another vendor.", 400);
@@ -3407,26 +4130,31 @@ function isLegacySystemVendorId(id) {
   return ["ven-unassigned", "ven-payroll"].includes(String(id || ""));
 }
 
+/** @param {{role: unknown}} user @param {string} permission */
 function requirePermission(user, permission) {
   if (!hasPermission(user, permission)) throwError("You do not have permission for this action", 403);
 }
 
+/** @param {{role: unknown}} user @param {readonly string[]} permissions */
 function requireAnyPermission(user, permissions) {
   if (!permissions.some((permission) => hasPermission(user, permission))) {
     throwError("You do not have permission for this action", 403);
   }
 }
 
+/** @param {{role: unknown}} user @param {string} permission */
 function hasPermission(user, permission) {
-  const allowed = permissionsByRole[user.role] || [];
+  const allowed = isOperationalRole(user.role) ? permissionsByRole[user.role] : [];
   return allowed.includes("all") || allowed.includes(permission);
 }
 
+/** @param {string} name @param {number} fallback @param {number} min @param {number} max */
 function boundedEnvironmentNumber(name, fallback, min, max) {
   const value = Number(process.env[name]);
   return Number.isFinite(value) && value >= min && value <= max ? Math.floor(value) : fallback;
 }
 
+/** @param {ApiRequest} request @param {ServerResponse} response */
 function applySecurityHeaders(request, response) {
   response.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
   response.setHeader("X-Content-Type-Options", "nosniff");
@@ -3439,6 +4167,7 @@ function applySecurityHeaders(request, response) {
   if (request.url?.startsWith("/api/")) response.setHeader("Cache-Control", "no-store");
 }
 
+/** @param {ApiRequest} request @param {string} scope */
 function rateLimitKey(request, scope) {
   const remoteAddress = request.socket.remoteAddress || "unknown";
   // The production listener is loopback-only. In that deployment, Nginx is
@@ -3448,10 +4177,12 @@ function rateLimitKey(request, scope) {
   return `${scope}:${forwarded || remoteAddress}`;
 }
 
+/** @param {string} address */
 function isLoopbackAddress(address) {
   return ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(String(address || "").toLowerCase());
 }
 
+/** @param {string | string[] | undefined} value */
 function firstForwardedAddress(value) {
   if (typeof value !== "string") return "";
   const address = value.split(",", 1)[0].trim();
@@ -3461,25 +4192,27 @@ function firstForwardedAddress(value) {
   return /^[a-f0-9:]{2,45}$/i.test(address) ? address.toLowerCase() : "";
 }
 
+/** @param {ApiRequest} request @param {ReturnType<typeof createRateLimiter>} limiter @param {string} scope */
 function enforceRateLimit(request, limiter, scope) {
   const key = rateLimitKey(request, scope);
   const result = limiter.consume(key);
   if (result.allowed) return;
-  const error = new Error("Too many requests. Please retry shortly.");
-  error.statusCode = 429;
-  error.retryAfterSeconds = result.retryAfterSeconds;
-  throw error;
+  throw Object.assign(new Error("Too many requests. Please retry shortly."), {
+    statusCode: 429, retryAfterSeconds: result.retryAfterSeconds,
+  });
 }
 
+/** @param {string | undefined} method @returns {method is "POST" | "PUT" | "PATCH" | "DELETE"} */
 function isStateChangingMethod(method) {
-  return ["POST", "PUT", "PATCH", "DELETE"].includes(method);
+  return method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE";
 }
 
-function requiresIdempotency(request, url) {
-  if (activeStorage.kind !== "postgres" || !isStateChangingMethod(request.method)) return false;
-  return !["/api/login", "/api/logout", "/api/me/account"].includes(url.pathname);
+/** @param {string} pathname */
+function requiresIdempotency(pathname) {
+  return !["/api/login", "/api/logout", "/api/me/account"].includes(pathname);
 }
 
+/** @param {ApiRequest} request */
 function assertSameOrigin(request) {
   const origin = request.headers.origin;
   if (!origin) return;
@@ -3493,6 +4226,7 @@ function assertSameOrigin(request) {
   if (!host || parsed.host !== host) throwError("Cross-origin request denied", 403);
 }
 
+/** @param {ApiRequest} request @param {ActiveSession} session */
 function enforceCsrf(request, session) {
   assertSameOrigin(request);
   const token = request.headers["x-csrf-token"];
@@ -3501,6 +4235,7 @@ function enforceCsrf(request, session) {
   }
 }
 
+/** @param {string} userId */
 async function createSession(userId) {
   const session = buildSession(userId);
   if (activeStorage.kind === "postgres") {
@@ -3511,6 +4246,7 @@ async function createSession(userId) {
   return session;
 }
 
+/** @param {string} userId @returns {ActiveSession} */
 function buildSession(userId) {
   const token = crypto.randomBytes(32).toString("hex");
   const now = Date.now();
@@ -3523,6 +4259,7 @@ function buildSession(userId) {
   };
 }
 
+/** @param {ActiveSession} session @returns {import("./lib/backend-contracts").SessionCreation} */
 function persistentSessionData(session) {
   return {
     tokenHash: sessionTokenHash(session.token),
@@ -3531,6 +4268,7 @@ function persistentSessionData(session) {
   };
 }
 
+/** @param {SessionChanges} [changes] */
 function applyLocalSessionChanges(changes = {}) {
   if (!changes || activeStorage.kind === "postgres") return;
   if (changes.revokeUserId) {
@@ -3544,12 +4282,8 @@ function applyLocalSessionChanges(changes = {}) {
     }
   }
   if (!changes.createSession) return;
-  const session = changes.localSession || {
-    token: null,
-    userId: changes.createSession.userId,
-    expiresAt: new Date(changes.createSession.expiresAt).getTime(),
-  };
-  if (!session.token) throw new Error("Local session creation requires its raw token.");
+  const session = changes.localSession;
+  if (!session?.token) throw new Error("Local session creation requires its raw token.");
   cleanupSessions();
   const userSessions = [...sessions.values()]
     .filter((item) => item.userId === session.userId)
@@ -3562,6 +4296,7 @@ function applyLocalSessionChanges(changes = {}) {
   sessions.set(session.token, session);
 }
 
+/** @param {ApiRequest} request @returns {Promise<ActiveSession | null>} */
 async function getCurrentSession(request) {
   const token = getCookie(request, SESSION_COOKIE);
   if (!token) return null;
@@ -3587,42 +4322,19 @@ async function getCurrentSession(request) {
   return session;
 }
 
+/** @param {ActiveSession} session */
 function currentUserForSession(session) {
-  const user = db.users.find((item) => item.id === session.userId);
+  const user = requestDatabase().users.find((item) => item.id === session.userId);
   return user?.status === "Active" ? user : null;
 }
 
-async function getCurrentUser(request) {
-  const session = await getCurrentSession(request);
-  return session ? currentUserForSession(session) : null;
-}
-
+/** @param {string} token */
 async function revokeSession(token) {
   if (activeStorage.kind === "postgres") {
     await activeStorage.revokeSession(sessionTokenHash(token));
     return;
   }
   sessions.delete(token);
-}
-
-async function revokeUserSessions(userId) {
-  if (activeStorage.kind === "postgres") {
-    await activeStorage.revokeUserSessions(userId);
-    return;
-  }
-  for (const [token, session] of sessions.entries()) {
-    if (session.userId === userId) sessions.delete(token);
-  }
-}
-
-async function revokeAllSessionsExcept(keepToken = "") {
-  if (activeStorage.kind === "postgres") {
-    await activeStorage.revokeAllSessionsExcept(sessionTokenHash(keepToken));
-    return;
-  }
-  for (const token of sessions.keys()) {
-    if (token !== keepToken) sessions.delete(token);
-  }
 }
 
 function cleanupSessions(force = false) {
@@ -3632,28 +4344,34 @@ function cleanupSessions(force = false) {
   }
 }
 
+/** @param {string} token */
 function sessionTokenHash(token) {
   return crypto.createHash("sha256").update(String(token || "")).digest("hex");
 }
 
+/** @param {string} token */
 function csrfTokenForSession(token) {
   return crypto.createHmac("sha256", SESSION_SIGNING_KEY).update(`csrf:${token}`).digest("base64url");
 }
 
+/** @param {string} token */
 function sessionCookie(token, maxAge = Math.floor(SESSION_TTL_MS / 1000)) {
   const flags = [`${SESSION_COOKIE}=${token}`, "Path=/", "HttpOnly", "SameSite=Strict", "Priority=High", `Max-Age=${maxAge}`];
   if (SECURE_COOKIES) flags.push("Secure");
   return flags.join("; ");
 }
 
+/** @param {ServerResponse} response @param {string} token */
 function setSessionCookie(response, token) {
   response.setHeader("Set-Cookie", sessionCookie(token));
 }
 
+/** @param {ServerResponse} response */
 function clearSessionCookie(response) {
   response.setHeader("Set-Cookie", sessionCookie("", 0));
 }
 
+/** @param {ApiRequest} request @param {string} name */
 function getCookie(request, name) {
   const cookieHeader = request.headers.cookie || "";
   const cookies = Object.fromEntries(
@@ -3665,6 +4383,7 @@ function getCookie(request, name) {
   return cookies[name] || "";
 }
 
+/** @param {ApiRequest} request @param {{maxBytes?: number}} [options] @returns {Promise<JsonObject>} */
 function readJsonBody(request, options = {}) {
   const maxBytes = options.maxBytes || MAX_REQUEST_BODY_BYTES;
   if (request.__alnawaaJsonBodyPromise) return request.__alnawaaJsonBodyPromise;
@@ -3673,9 +4392,11 @@ function readJsonBody(request, options = {}) {
     return Promise.reject(Object.assign(new Error("Request body too large"), { statusCode: 413 }));
   }
   request.__alnawaaJsonBodyPromise = new Promise((resolve, reject) => {
+    /** @type {Buffer[]} */
     const chunks = [];
     let receivedBytes = 0;
     let settled = false;
+    /** @param {unknown} error */
     const fail = (error) => {
       if (settled) return;
       settled = true;
@@ -3699,14 +4420,16 @@ function readJsonBody(request, options = {}) {
         return resolve({});
       }
       try {
-        const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-        assertPlainObject(body);
+        /** @type {unknown} */
+        const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        const body = assertPlainObject(parsed);
         assertSafeJson(body);
         request.__alnawaaParsedBody = body;
         settled = true;
         resolve(body);
       } catch (error) {
-        fail(Object.assign(new Error(error.statusCode ? error.message : "Invalid JSON"), { statusCode: error.statusCode || 400 }));
+        const invalidBody = error instanceof Error && "statusCode" in error && typeof error.statusCode === "number";
+        fail(Object.assign(new Error(invalidBody ? error.message : "Invalid JSON"), { statusCode: invalidBody ? error.statusCode : 400 }));
       }
     });
     request.on("error", fail);
@@ -3715,6 +4438,7 @@ function readJsonBody(request, options = {}) {
   return request.__alnawaaJsonBodyPromise;
 }
 
+/** @param {ApiRequest} request */
 async function readVoidReason(request) {
   const body = await readJsonBody(request, { maxBytes: 32_768 });
   assertAllowedKeys(body, ["reason"]);
@@ -3723,6 +4447,7 @@ async function readVoidReason(request) {
   return reason;
 }
 
+/** @param {ServerResponse} response @param {number} statusCode @param {unknown} payload */
 function sendJson(response, statusCode, payload) {
   if (response.writableEnded) return;
   const requestContext = requestContextStorage.getStore();
@@ -3736,11 +4461,16 @@ function sendJson(response, statusCode, payload) {
   sendJsonDirect(response, statusCode, payload);
 }
 
+/** @param {import("./lib/backend-contracts").StagedWrite<OperationalState>} stagedWrite
+ * @param {ServerResponse} response @param {number} statusCode @param {unknown} payload */
 async function commitIdempotentResponse(stagedWrite, response, statusCode, payload) {
-  const { snapshot, nextDb, options } = stagedWrite;
+  const { snapshot, nextDb, base, options } = stagedWrite;
+  const storage = activeStorage;
+  if (storage.kind !== "postgres") throw new Error("A staged idempotent write requires PostgreSQL storage.");
+  /** @type {JsonValue} */
   const persistedResponseBody = JSON.parse(JSON.stringify(payload));
   const write = async () => {
-    const result = await activeStorage.saveDatabase(snapshot, persistedDb, {
+    const result = await storage.saveDatabase(snapshot, base, {
       ...options,
       idempotency: {
         ...options.idempotency,
@@ -3750,27 +4480,30 @@ async function commitIdempotentResponse(stagedWrite, response, statusCode, paylo
     });
     snapshot.settings.storageRevision = result.storageRevision;
     nextDb.settings.storageRevision = result.storageRevision;
-    persistedDb = JSON.parse(JSON.stringify(snapshot));
+    const revokedUserId = options.sessionChanges?.revokeUserId;
+    const users = Array.isArray(snapshot.users) ? snapshot.users : [];
+    if (revokedUserId && !users.some(user => isPlainObject(user) && user.id === revokedUserId)) {
+      // PostgreSQL SetNull is authoritative. Publish only the database projection.
+      await refreshCommittedDatabase(true);
+    } else if (result.storageRevision >= persistedDb.settings.storageRevision) {
+      persistedDb = snapshot;
+    }
     return result;
   };
   const queued = saveQueue.then(write, write);
-  saveQueue = queued.catch(() => {});
+  saveQueue = queued.then(() => {}, () => {});
   await queued;
-  if (options.sessionChanges?.revokeUserId && !snapshot.users.some(user => user.id === options.sessionChanges.revokeUserId)) {
-    // PostgreSQL SetNull relations are authoritative after account deletion.
-    // Reload so subsequent writes/exports cannot carry stale creator references.
-    db = await activeStorage.loadDatabase();
-    persistedDb = JSON.parse(JSON.stringify(db));
-  }
   sendJsonDirect(response, statusCode, payload);
 }
 
+/** @param {ServerResponse} response @param {number} statusCode @param {unknown} payload */
 function sendJsonDirect(response, statusCode, payload) {
   if (response.writableEnded) return;
   response.writeHead(statusCode, { "Content-Type": "application/json; charset=utf-8" });
   response.end(JSON.stringify(payload));
 }
 
+/** @param {ApiRequest} request */
 function canonicalRequestBodyHash(request) {
   if (!request?.__alnawaaJsonBodyPromise) {
     throw new Error("Idempotent write did not parse its request body before persistence.");
@@ -3792,22 +4525,25 @@ function replayIdempotentRequest(currentUser) {
   // Called after the route's current RBAC/feature checks, before resource
   // existence/business validation. Deleted resources may only exist in the
   // authenticated user's stored response, which retains their ownership.
+  if (!context.idempotency) throw new Error("A saved replay requires a validated request identity.");
   const requestPath = context.idempotency.path;
   const saleMatch = requestPath.match(/^\/api\/sales\/([^/]+)/);
   if (saleMatch || /^\/api\/(customer-payments|delivery-receipts)\//.test(requestPath)) {
-    const payload = record.responseBody;
+    const payload = isPlainObject(record.responseBody) ? record.responseBody : null;
     const saved = payload?.sale || payload?.payment || payload?.receipt;
-    const saleId = saleMatch ? decodeRecordId(saleMatch[1], "Sale id") : saved?.saleId;
-    const sale = db.sales.find(item => item.id === saleId);
+    const saleId = saleMatch ? decodeRecordId(saleMatch[1], "Sale id") : isPlainObject(saved) ? saved.saleId : undefined;
+    const sale = requestDatabase().sales.find(item => item.id === saleId);
     requireOperationalRecordAccess(currentUser, sale || saved, "invoice or receipt");
     if (payload?.sale) requireOperationalRecordAccess(currentUser, payload.sale, "invoice");
   }
+  const payload = record.responseBody;
   throw Object.assign(new Error("An identical completed request is being replayed."), {
     code: "IDEMPOTENCY_REPLAY", responseCode: record.responseCode,
-    responseBody: record.responseBody?.sale ? sanitizeSaleResponse(record.responseBody, currentUser) : record.responseBody,
+    responseBody: isPlainObject(payload) && (payload.sale || payload.bonus) ? sanitizeSaleResponse(payload, currentUser) : payload,
   });
 }
 
+/** @param {JsonValue} value @returns {string} */
 function canonicalJson(value) {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
   if (value && typeof value === "object") {
@@ -3816,22 +4552,92 @@ function canonicalJson(value) {
   return JSON.stringify(value);
 }
 
+function operationalAccess(source, user) {
+  const feature = key => canAccessFeature(user, key, source);
+  const permission = key => hasPermission(user, key);
+  const invoices = feature("invoices");
+  const debts = feature("customerDebts");
+  const purchases = feature("purchases") && permission("purchases");
+  const reports = feature("reports");
+  const sales = feature("sales");
+  const reportSales = reports && (sales || (!hasBaseFeatureAccess(user.role, "sales") && invoices && permission("viewProfitReports")));
+  return {
+    invoices, debts, purchases, sales, reportSales,
+    saleCosts: permission("viewProfitReports") && reportSales,
+    inventory: feature("inventory") && permission("inventory"),
+    suppliers: feature("suppliers"),
+    customers: feature("customers"),
+    partners: feature("partners"),
+    expenses: feature("expenses") && permission("viewExpenses"),
+    vendors: feature("vendors") || feature("expenses"),
+    payroll: feature("payroll") && permission("viewExpenses"),
+    banking: feature("banking") && permission("viewBankAccounts"),
+  };
+}
+
 function sanitizeDatabase(source, user) {
-  const canViewFinance = canViewFinancialCosts(user);
-  const canViewExpenses = canViewFinance || canAccessFeature(user, "expenses", source) || canAccessFeature(user, "vendors", source);
-  const canViewPartners = canAccessFeature(user, "partners", source);
-  const availableFeatures = featureCatalog.filter((feature) => canAccessFeature(user, feature.key, source)).map((feature) => feature.key);
-  const dashboardSales = scopedOperationalRecords(source.sales, user).map((sale) => sanitizeSaleForUser(sale, user));
-  const sales = boundedRecords(dashboardSales);
-  const saleIds = new Set(sales.map((sale) => sale.id));
-  const dashboardSaleIds = new Set(dashboardSales.map((sale) => sale.id));
-  const customerPayments = canViewFinance
-    ? boundedRecords(source.customerPayments)
-    : boundedRecords(source.customerPayments.filter((payment) => saleIds.has(payment.saleId)));
-  const deliveryReceipts = boundedRecords(source.deliveryReceipts.filter((receipt) => saleIds.has(receipt.saleId)));
-  const medicines = hasPermission(user, "inventory")
-    ? boundedRecords(source.medicines)
-    : boundedRecords(source.medicines.map(sanitizeMedicineForSales));
+  const access = operationalAccess(source, user);
+  const feature = key => canAccessFeature(user, key, source);
+  const availableFeatures = featureCatalog.filter(({ key }) => feature(key)).map(({ key }) => key);
+  if (SALES_ANALYTICS_ENABLED && activeStorage.kind === "postgres" && ["Admin", "Manager"].includes(user.role) &&
+      ["sales", "reports", "accounting"].every(feature)) availableFeatures.push("salesAnalytics");
+  const scopedSales = scopedOperationalRecords(source.sales, user);
+  const sales = access.sales || access.invoices || access.debts || access.reportSales ? scopedSales : [];
+  const saleIds = new Set(boundedRecords(sales).map(sale => sale.id));
+  const payments = access.invoices || access.debts
+    ? source.customerPayments.filter(payment => saleIds.has(payment.saleId)) : [];
+  const boundedPurchaseIds = new Set(access.purchases ? boundedRecords(source.purchases).map(purchase => purchase.id) : []);
+  const supplierPayments = access.purchases
+    ? source.supplierPayments.filter(payment => boundedPurchaseIds.has(payment.purchaseId)) : [];
+  const expenses = access.expenses
+    ? source.expenses.filter(expense => access.payroll || expense.source !== "salary") : [];
+  const eligiblePaymentLookup = access.sales || access.purchases || access.expenses || access.payroll ||
+    ((access.invoices || access.debts) && hasPermission(user, "createPaymentReceipts"));
+  const paymentAccounts = eligiblePaymentLookup ? source.bankAccounts
+    .filter(account => account.active !== false && (hasPermission(user, "viewBankAccounts") || account.type === "Cashbox"))
+    .map(({ id, name }) => ({ id, name })) : [];
+  /** @param {...{length: number}} collections */
+  const capped = (...collections) => collections.some(rows => rows.length > MAX_BOOTSTRAP_RECORDS);
+  /** @param {boolean} allowed @param {boolean} incomplete @returns {import("./lib/backend-contracts").FinancialCoverage} */
+  const coverage = (allowed, incomplete, available = true) => !allowed ? "unauthorized"
+    : incomplete ? "incomplete" : !available ? "unavailable" : "ready";
+  const financialCoverage = {
+    reportSales: coverage(access.reportSales, capped(scopedSales)),
+    sales: coverage(access.sales || access.invoices || access.debts, capped(sales)),
+    receivables: coverage(access.debts, capped(payments, sales, source.customers)),
+    purchases: coverage(access.purchases, capped(source.purchases)),
+    payables: coverage(access.purchases, capped(supplierPayments, source.purchases, source.suppliers)),
+    expenses: coverage(access.expenses, capped(expenses)),
+    reportExpenses: coverage(access.expenses && access.payroll, capped(expenses)),
+    payroll: coverage(access.payroll, capped(source.salaryPayments)),
+    banking: coverage(access.banking, capped(source.bankAccounts)),
+    withdrawals: coverage(access.banking, capped(source.withdrawals)),
+    inventory: coverage(access.inventory, capped(source.medicines), source.medicines.every(medicine => Number.isFinite(medicine.cost))),
+    partnerSales: coverage(access.partners && access.reportSales, capped(scopedSales, source.partnerProductLinks)),
+    saleCosts: coverage(access.saleCosts, capped(scopedSales), scopedSales.every(sale =>
+      [...(sale.items || []), ...(sale.bonusItems || [])].every(item => Number.isFinite(item.unitCost)))),
+    organizationWide: hasOrganizationWideRecordAccess(user),
+  };
+  const legacyDashboardTotals = calculateDashboardPeriodTotals({
+    through: currentMonthEnd(),
+    sales: access.sales ? scopedSales : [],
+    purchases: access.purchases ? source.purchases : [],
+    customerPayments: payments,
+    supplierPayments,
+    expenses,
+    salaryPayments: access.payroll ? source.salaryPayments : [],
+    withdrawals: access.banking ? source.withdrawals : [],
+  });
+  const legacyAccess = {
+    totalSales: access.sales, totalPurchases: access.purchases,
+    paymentsReceived: financialCoverage.receivables === "ready",
+    supplierPayments: financialCoverage.payables === "ready",
+    expenses: access.expenses && access.payroll, salaries: access.payroll, withdrawals: access.banking,
+    cogs: access.sales && financialCoverage.saleCosts === "ready",
+    netProfit: access.sales && financialCoverage.saleCosts === "ready" && access.expenses && access.payroll,
+  };
+  for (const key of Object.keys(legacyDashboardTotals)) if (!legacyAccess[key]) delete legacyDashboardTotals[key];
+
   return {
     settings: source.settings,
     modules: source.modules,
@@ -3839,41 +4645,41 @@ function sanitizeDatabase(source, user) {
     featureVisibility: hasPermission(user, "all") ? source.featureVisibility : {},
     roleFeatureDefaults: hasPermission(user, "all") ? roleFeatureDefaults() : {},
     availableFeatures,
-    suppliers: canAccessFeature(user, "suppliers", source) ? boundedRecords(source.suppliers) : [],
-    customers: canAccessFeature(user, "customers", source) ? boundedRecords(source.customers) : [],
-    medicalReps: canAccessFeature(user, "medicalReps", source) ? boundedRecords(source.medicalReps) : [],
-    partners: canViewPartners ? boundedRecords(source.partners) : [],
-    partnerProductLinks: canViewPartners ? boundedRecords(source.partnerProductLinks) : [],
-    vendors: canViewExpenses ? boundedRecords(source.vendors) : [],
-    medicines,
-    purchases: hasPermission(user, "purchases") ? boundedRecords(source.purchases) : [],
-    sales,
-    users: canAccessFeature(user, "users", source) ? boundedRecords(source.users).map(sanitizeUser) : [],
-    customerPayments,
-    deliveryReceipts,
-    supplierPayments: canViewFinance ? boundedRecords(source.supplierPayments) : [],
-    expenseCategories: canViewExpenses ? boundedRecords(source.expenseCategories) : [],
-    expenses: canViewFinance ? boundedRecords(source.expenses) : [],
-    salaryPayments: canViewFinance ? boundedRecords(source.salaryPayments) : [],
-    withdrawals: canViewFinance ? boundedRecords(source.withdrawals) : [],
-    bankAccounts: canViewFinance ? boundedRecords(source.bankAccounts) : [],
-    accountTransactions: canViewFinance ? boundedRecords(source.accountTransactions) : [],
-    internalTransfers: canViewFinance ? boundedRecords(source.internalTransfers) : [],
-    dashboardPeriodTotals: calculateDashboardPeriodTotals({
-      through: currentMonthEnd(),
-      sales: dashboardSales,
-      purchases: hasPermission(user, "purchases") ? source.purchases : [],
-      customerPayments: canViewFinance ? source.customerPayments : source.customerPayments.filter((payment) => dashboardSaleIds.has(payment.saleId)),
-      supplierPayments: canViewFinance ? source.supplierPayments : [],
-      expenses: canViewFinance ? source.expenses : [],
-      salaryPayments: canViewFinance ? source.salaryPayments : [],
-      withdrawals: canViewFinance ? source.withdrawals : [],
-    }),
-    permissions: permissionsByRole[user.role] || [],
+    suppliers: access.suppliers ? boundedRecords(source.suppliers)
+      : access.purchases || access.inventory ? boundedRecords(source.suppliers).map(({ id, name }) => ({ id, name })) : [],
+    customers: access.customers ? boundedRecords(source.customers)
+      : sales.length || access.sales || access.debts || access.invoices || feature("medicalReps")
+        ? boundedRecords(source.customers).map(({ id, name, medicalRepId }) => Object.assign(
+          { id, name }, feature("medicalReps") ? { medicalRepId } : {})) : [],
+    medicalReps: feature("medicalReps") ? boundedRecords(source.medicalReps) : [],
+    salesAttributionAvailable: SALES_ANALYTICS_ENABLED && activeStorage.kind === "postgres" && access.sales && feature("medicalReps"),
+    partners: access.partners ? boundedRecords(source.partners) : [],
+    partnerProductLinks: access.partners ? boundedRecords(source.partnerProductLinks) : [],
+    vendors: access.vendors ? boundedRecords(source.vendors) : [],
+    medicines: access.inventory ? boundedRecords(source.medicines)
+      : access.sales || access.purchases || access.partners ? boundedRecords(source.medicines).map(sanitizeMedicineForSales) : [],
+    purchases: access.purchases ? boundedRecords(source.purchases) : [],
+    sales: boundedRecords(sales).map(sale => sanitizeSaleForUser(sale, user, access)),
+    users: feature("users") ? boundedRecords(source.users).map(sanitizeUser) : [],
+    customerPayments: boundedRecords(payments),
+    deliveryReceipts: access.invoices ? boundedRecords(source.deliveryReceipts.filter(receipt => saleIds.has(receipt.saleId))) : [],
+    supplierPayments: boundedRecords(supplierPayments),
+    expenseCategories: access.expenses ? boundedRecords(source.expenseCategories) : [],
+    expenses: boundedRecords(expenses),
+    salaryPayments: access.payroll ? boundedRecords(source.salaryPayments) : [],
+    withdrawals: access.banking ? boundedRecords(source.withdrawals) : [],
+    bankAccounts: access.banking ? boundedRecords(source.bankAccounts) : [],
+    paymentAccounts: boundedRecords(paymentAccounts),
+    accountTransactions: access.banking ? boundedRecords(source.accountTransactions) : [],
+    internalTransfers: access.banking ? boundedRecords(source.internalTransfers) : [],
+    dashboardPeriodTotals: legacyDashboardTotals,
+    financialCoverage,
+    permissions: isOperationalRole(user.role) ? permissionsByRole[user.role] : [],
     auditLogs: hasPermission(user, "all") ? source.auditLogs.slice(-50) : [],
   };
 }
 
+/** @param {{role: unknown} | null | undefined} user */
 function hasOrganizationWideRecordAccess(user) {
   return user?.role === "Admin" || user?.role === "Manager" || user?.role === "Accountant";
 }
@@ -3902,35 +4708,34 @@ function sanitizeMedicineForSales(medicine) {
   return safeMedicine;
 }
 
-function canViewFinancialCosts(user) {
-  return hasPermission(user, "viewAccounting")
-    || hasPermission(user, "viewFinancialDashboard")
-    || hasPermission(user, "viewProfitReports");
-}
-
-function sanitizeSaleItemForUser(item, user) {
-  if (canViewFinancialCosts(user)) return item;
+function sanitizeSaleItemForUser(item, access) {
+  if (access.saleCosts) return item;
   const { unitCost, ...safeItem } = item || {};
   return safeItem;
 }
 
-function sanitizeSaleForUser(sale, user) {
-  if (canViewFinancialCosts(user)) return sale;
+function sanitizeSaleForUser(sale, user, access = operationalAccess(requestDatabase(), user)) {
+  if (access.saleCosts) return sale;
   return {
     ...sale,
-    items: (sale?.items || []).map((item) => sanitizeSaleItemForUser(item, user)),
-    bonusItems: (sale?.bonusItems || []).map((item) => sanitizeSaleItemForUser(item, user)),
+    items: (sale?.items || []).map(item => sanitizeSaleItemForUser(item, access)),
+    bonusItems: (sale?.bonusItems || []).map(item => sanitizeSaleItemForUser(item, access)),
   };
 }
 
 function sanitizeSaleResponse(result, user) {
   if (!result || typeof result !== "object") return result;
+  const access = operationalAccess(requestDatabase(), user);
   const safeResult = { ...result };
-  if (result.sale) safeResult.sale = sanitizeSaleForUser(result.sale, user);
-  if (result.bonus) safeResult.bonus = sanitizeSaleItemForUser(result.bonus, user);
+  if (result.sale) safeResult.sale = sanitizeSaleForUser(result.sale, user, access);
+  if (result.bonus) safeResult.bonus = sanitizeSaleItemForUser(result.bonus, access);
+  if (result.creditLimitWarning && !(access.debts && hasOrganizationWideRecordAccess(user))) {
+    safeResult.creditLimitWarning = null;
+  }
   return safeResult;
 }
 
+/** @param {import("./lib/backend-contracts").PublicUser} user */
 function sanitizeUser(user) {
   return {
     id: user.id,
@@ -3941,6 +4746,7 @@ function sanitizeUser(user) {
   };
 }
 
+/** @param {import("./lib/backend-contracts").OperationalUser} user @param {JsonObject} body */
 function updateOwnAccount(user, body) {
   assertAllowedKeys(body, ["email", "currentPassword", "newPassword"]);
   const email = body.email ? assertEmail(body.email) : "";
@@ -3957,7 +4763,7 @@ function updateOwnAccount(user, body) {
   }
 
   if (wantsEmailChange) {
-    if (db.users.some((item) => item.id !== user.id && item.email.toLowerCase() === email)) {
+    if (requestDatabase().users.some((item) => item.id !== user.id && item.email.toLowerCase() === email)) {
       throwError("Another user already has this email", 409);
     }
     user.email = email;
@@ -3972,6 +4778,7 @@ function updateOwnAccount(user, body) {
   return user;
 }
 
+/** @param {Omit<import("./lib/backend-contracts").PublicUser, "id"> & {id?: string, password: string}} input */
 function createUser({ id, name, role, email, status, password }) {
   const normalizedEmail = assertEmail(email);
   assertPassword(password, { email: normalizedEmail });
@@ -3988,12 +4795,14 @@ function createUser({ id, name, role, email, status, password }) {
   };
 }
 
+/** @param {import("./lib/backend-contracts").OperationalUser} user @param {string} password */
 function setUserPassword(user, password) {
   assertPassword(password, { email: user.email });
   user.salt = crypto.randomBytes(16).toString("hex");
   user.passwordHash = hashPassword(password, user.salt);
 }
 
+/** @param {string} password @param {unknown} user */
 function verifyPassword(password, user) {
   if (!hasUsableCredentials(user)) return false;
   const hash = passwordHashForVerification(password, user.salt, user.passwordHash);
@@ -4002,6 +4811,7 @@ function verifyPassword(password, user) {
   return calculated.length === stored.length && crypto.timingSafeEqual(calculated, stored);
 }
 
+/** @type {import("./lib/backend-contracts").PasswordCredential | undefined} */
 let dummyCredential;
 
 function loginDummyCredential() {
@@ -4043,7 +4853,7 @@ function applyConfiguredAdminPassword(source) {
     setUserPassword(user, password);
   }
   source.settings.bootstrapAdminConfiguredAt = new Date().toISOString();
-  addAudit(user, "security:admin-password-rotation", "Administrator password rotated through startup configuration");
+  addAuditTo(source, user, "security:admin-password-rotation", "Administrator password rotated through startup configuration");
   console.log("Configured administrator password rotation was applied. Remove bootstrap administrator environment variables before the next start.");
   return user.id;
 }
@@ -4053,16 +4863,19 @@ function ensureUsableAdmin(source) {
   throw new Error("No active administrator with usable credentials exists. Configure ALNAWAA_BOOTSTRAP_ADMIN_EMAIL and ALNAWAA_BOOTSTRAP_ADMIN_PASSWORD before starting the ERP.");
 }
 
+/** @param {string} password @param {string} salt */
 function hashPassword(password, salt) {
   const parameters = { N: 32_768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
   const digest = crypto.scryptSync(String(password), salt, 32, parameters).toString("hex");
   return `scrypt$${parameters.N}$${parameters.r}$${parameters.p}$${digest}`;
 }
 
+/** @param {unknown} hash */
 function isScryptPasswordHash(hash) {
   return /^scrypt\$32768\$8\$1\$[a-f0-9]{64}$/i.test(String(hash || ""));
 }
 
+/** @param {string} password @param {string} salt @param {string} storedHash */
 function passwordHashForVerification(password, salt, storedHash) {
   if (isScryptPasswordHash(storedHash)) return hashPassword(password, salt);
   // Existing accounts used PBKDF2-SHA256 with 120,000 iterations. Keep this
@@ -4070,12 +4883,13 @@ function passwordHashForVerification(password, salt, storedHash) {
   return crypto.pbkdf2Sync(String(password), salt, 120_000, 32, "sha256").toString("hex");
 }
 
+/** @param {unknown} user */
 function needsPasswordUpgrade(user) {
   return hasUsableCredentials(user) && !isScryptPasswordHash(user.passwordHash);
 }
 
 function addAudit(user, action, detail) {
-  addAuditTo(db, user, action, detail);
+  addAuditTo(requestDatabase(), user, action, detail);
 }
 
 function addAuditTo(target, user, action, detail) {
@@ -4091,11 +4905,11 @@ function addAuditTo(target, user, action, detail) {
 
 function recordFinancialVoid(entityType, record, user, reason, documentNumber = "") {
   if (!record?.id) throwError("Financial record is invalid", 400);
-  if (!Array.isArray(db.financialVoids)) db.financialVoids = [];
-  if (db.financialVoids.some((item) => item.entityType === entityType && item.entityId === record.id)) {
+  if (!Array.isArray(requestDatabase().financialVoids)) requestDatabase().financialVoids = [];
+  if (requestDatabase().financialVoids.some((item) => item.entityType === entityType && item.entityId === record.id)) {
     throwError("This financial record has already been voided", 409);
   }
-  db.financialVoids.push({
+  requestDatabase().financialVoids.push({
     id: newId("void"),
     entityType: cleanText(entityType),
     entityId: record.id,
@@ -4108,8 +4922,10 @@ function recordFinancialVoid(entityType, record, user, reason, documentNumber = 
   });
 }
 
+/** @param {string} event @param {unknown} error @param {Record<string, unknown>} [context] */
 function logError(event, error, context = {}) {
-  const message = cleanLogMessage(error?.message || "Unexpected error");
+  const message = cleanLogMessage((error instanceof Error || isPlainObject(error)) && error.message || "Unexpected error");
+  /** @type {Record<string, string>} */
   const safeContext = {};
   for (const [key, value] of Object.entries(context)) {
     if (/password|token|cookie|secret|authorization|database_url/i.test(key)) continue;
@@ -4118,16 +4934,30 @@ function logError(event, error, context = {}) {
   console.error(JSON.stringify({ level: "error", event, message, ...safeContext, at: new Date().toISOString() }));
 }
 
+/** @param {unknown} value */
 function cleanLogMessage(value) {
   return redactSensitiveText(value).replace(/[\r\n\t]+/g, " ").slice(0, 500);
 }
 
+/** @param {string} message @param {number} statusCode @returns {never} */
 function throwError(message, statusCode) {
-  const error = new Error(message);
-  error.statusCode = statusCode;
-  throw error;
+  throw Object.assign(new Error(message), { statusCode });
 }
 
+function authorizeReturnAttribution(input, currentUser, supportedAction) {
+  if (!Object.hasOwn(input, "returnAttribution")) return;
+  if (!SALES_ANALYTICS_ENABLED || !supportedAction) throwError("Sales analytics unavailable", 404);
+  requirePermission(currentUser, "sales");
+  requireFeature(currentUser, "sales");
+  requireFeature(currentUser, "inventory");
+  assertPlainObject(input.returnAttribution);
+  assertAllowedKeys(input.returnAttribution, ["representativeId", "warehouseLines"]);
+  const rep = readSaleAttributionSelection(input.returnAttribution, { postgres: true,
+    maySelectRep: canAccessFeature(currentUser, "medicalReps"), reps: requestDatabase().medicalReps });
+  input.returnAttribution = { representativeId: rep?.representativeId ?? null, warehouseLines: input.returnAttribution.warehouseLines };
+}
+
+/** @template T @param {T} body @param {readonly string[]} allowedKeys */
 function assertAllowedKeys(body, allowedKeys) {
   assertPlainObject(body);
   const allowed = new Set(allowedKeys);
@@ -4136,14 +4966,19 @@ function assertAllowedKeys(body, allowedKeys) {
   return body;
 }
 
+/** @param {unknown} value */
 function cleanText(value) {
   if (value === undefined || value === null) return "";
   if (typeof value !== "string" && typeof value !== "number") throwError("Text value is invalid", 400);
   const text = String(value).normalize("NFKC").trim();
-  if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(text)) throwError("Text contains invalid control characters", 400);
+  if ([...text].some(character => {
+    const code = character.charCodeAt(0);
+    return code < 32 && code !== 9 && code !== 10 && code !== 13 || code === 127;
+  })) throwError("Text contains invalid control characters", 400);
   return text.slice(0, 240);
 }
 
+/** @param {unknown} value */
 function positiveNumber(value) {
   if (typeof value === "boolean" || value === null || value === "") return 0;
   const number = Number(value);
@@ -4151,6 +4986,7 @@ function positiveNumber(value) {
   return Math.floor(number);
 }
 
+/** @param {unknown} value */
 function nonNegativeNumber(value) {
   if (typeof value === "boolean" || value === null || value === "") return 0;
   const number = Number(value);
@@ -4158,6 +4994,7 @@ function nonNegativeNumber(value) {
   return Math.floor(number);
 }
 
+/** @param {unknown} value */
 function percentageNumber(value) {
   if (typeof value === "boolean" || value === null || value === "") return 0;
   const number = Number(value);
@@ -4165,22 +5002,25 @@ function percentageNumber(value) {
   return Math.round(number * 100) / 100;
 }
 
-function moneyNumber(value) {
-  if (typeof value === "boolean" || value === null || value === "") return null;
-  const number = Number(value);
-  if (!Number.isFinite(number) || number < 0 || number > 1_000_000_000) return null;
-  return roundMoney(number);
-}
-
+/** @param {unknown} value */
 function signedMoneyNumber(value) {
-  if (typeof value === "boolean" || value === null || value === "") return null;
-  const number = Number(value);
-  if (!Number.isFinite(number) || Math.abs(number) > 1_000_000_000) return null;
-  return roundMoney(number);
+  return moneyNumber(value, true);
 }
 
-function roundMoney(value) {
-  return Math.round(Number(value || 0) * 1000) / 1000;
+/** @param {unknown} value */
+function optionalMoney(value) {
+  if (value === undefined || value === null || value === "") return 0;
+  const amount = moneyNumber(value);
+  if (amount === null) throwError("Valid non-negative LYD amount required", 400);
+  return amount;
+}
+
+/** @param {unknown} value */
+function initialPaymentDate(value) {
+  if (value === undefined) return dateOnly(); // Legacy clients record payment at receipt time.
+  const date = typeof value === "string" && value.length === 10 ? coerceDateOnly(value) : "";
+  if (!date) throwError("Payment date must be a valid YYYY-MM-DD date", 400);
+  return date;
 }
 
 function dateOnly() {
@@ -4192,6 +5032,7 @@ function currentMonthEnd() {
   return new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
 }
 
+/** @param {unknown} value */
 function normalizeDateOnly(value, fallback = dateOnly()) {
   const text = cleanText(value || "");
   if (!text) return fallback;

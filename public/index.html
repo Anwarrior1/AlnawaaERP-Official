@@ -4,82 +4,199 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>AlnawaaERP Official</title>
-    <link rel="stylesheet" href="styles.css">
+    <script src="localization-boot.js"></script>
+    <link rel="stylesheet" href="styles.css?v=kinetic-sidebar">
     <link rel="stylesheet" href="customer-statement-template.css">
+    <link rel="stylesheet" href="localization.css">
+    <link rel="stylesheet" href="brand-identity.css?v=9">
+    <link rel="stylesheet" href="dashboard-glass.css?v=debt-glass-switch">
+    <link rel="stylesheet" href="dashboard-motion.css?v=brand-geometry">
+    <link rel="stylesheet" href="ambient-aurora.css">
+    <link rel="stylesheet" href="login-formulation.css">
   </head>
   <body>
-    <section class="login-screen" id="loginScreen">
+    <section class="login-screen" id="loginScreen" data-login-identity="settled">
+      <button class="login-icon-action login-language-toggle" id="loginLanguageToggle" type="button" title="Switch to Arabic" aria-label="Switch to Arabic"></button>
       <button class="login-icon-action login-theme-toggle" id="loginThemeToggle" type="button" title="Toggle theme" aria-label="Toggle theme"></button>
+      <div class="formulation-field" aria-hidden="true">
+        <svg class="formulation-cluster formulation-cluster-left" viewBox="0 0 360 400" focusable="false">
+          <g class="formulation-orbits">
+            <circle cx="170" cy="184" r="136"/>
+            <circle cx="170" cy="184" r="104"/>
+            <path d="M170 29v29m0 251v25M13 184h29m256 0h32"/>
+          </g>
+          <g class="formulation-bonds">
+            <path d="m115 135 55-32 55 32v64l-55 32-55-32zM115 135 61 104l-8-48m172 79 54-31 40 24m-94 71 43 39-11 50m-87-57v60l-48 31"/>
+            <path d="m132 145 38-22m37 25v40m-75 1 38 22"/>
+          </g>
+          <g class="formulation-teal"><circle cx="115" cy="135" r="6"/><circle cx="170" cy="103" r="5"/><circle cx="225" cy="199" r="5"/><circle cx="170" cy="231" r="5"/><circle cx="319" cy="128" r="5"/><circle cx="122" cy="322" r="5"/></g>
+          <g class="formulation-coral"><circle cx="53" cy="56" r="6"/><circle cx="257" cy="288" r="6"/><circle cx="225" cy="135" r="4"/></g>
+          <g class="formulation-mint"><circle cx="61" cy="104" r="4"/><circle cx="115" cy="199" r="4"/><circle cx="268" cy="238" r="4"/><circle cx="279" cy="104" r="4"/><circle cx="170" cy="291" r="4"/></g>
+        </svg>
+        <svg class="formulation-cluster formulation-cluster-right" viewBox="0 0 350 370" focusable="false">
+          <g class="formulation-orbits">
+            <ellipse cx="182" cy="184" rx="148" ry="111" transform="rotate(-27 182 184)"/>
+            <circle cx="182" cy="184" r="125"/>
+            <path d="M182 38v20m0 251v19M38 184h19m255 0h18"/>
+          </g>
+          <g class="formulation-bonds">
+            <path d="m85 133 58-34 58 34v67l-58 34-58-34zM201 133l59-34 58 34v67l-58 34-59-34M143 99l-9-49m-49 83-35-20m93 121 8 58 55 27m54-85 14 52"/>
+            <path d="m102 143 41-24m99-1 18-10m43 34v48m-163 25 44-26"/>
+          </g>
+          <g class="formulation-teal"><circle cx="85" cy="133" r="6"/><circle cx="143" cy="234" r="6"/><circle cx="201" cy="133" r="6"/><circle cx="318" cy="200" r="5"/><circle cx="206" cy="319" r="5"/></g>
+          <g class="formulation-coral"><circle cx="134" cy="50" r="7"/><circle cx="260" cy="99" r="5"/><circle cx="274" cy="286" r="6"/></g>
+          <g class="formulation-mint"><circle cx="50" cy="113" r="4"/><circle cx="201" cy="200" r="5"/><circle cx="318" cy="133" r="4"/><circle cx="151" cy="292" r="4"/></g>
+        </svg>
+        <span class="formulation-particles"></span>
+      </div>
       <div class="login-content">
         <div class="login-brand">
-          <span class="login-logo-frame">
-            <img class="login-logo" src="/assets/login-logo-transparent.png" alt="Alnawaa medical group logo" width="1297" height="1213">
-            <img class="login-logo-tm" src="/assets/login-logo-transparent.png" alt="" aria-hidden="true" width="1297" height="1213">
-          </span>
-          <div>
-            <h1>AlnawaaERP</h1>
-            <p>alnawaa medical group</p>
+          <button class="login-logo-frame" id="loginLogoWheel" type="button" aria-label="Rotate the Alnawaa logo" aria-describedby="loginLogoInstructions" aria-keyshortcuts="ArrowLeft ArrowRight">
+            <span class="login-logo-plane" aria-hidden="true">
+              <span class="login-logo-rotor">
+                <img class="login-logo" src="/assets/alnawaa-identity.png" alt="" width="1900" height="1900" draggable="false">
+                <img class="login-logo-tm" src="/assets/alnawaa-identity.png" alt="" aria-hidden="true" width="1900" height="1900" draggable="false">
+                <span class="login-logo-reflection"></span>
+              </span>
+              <span class="login-logo-assembly"></span>
+            </span>
+          </button>
+          <span id="loginLogoInstructions" hidden>Drag to spin, or use the left and right arrow keys.</span>
+          <div class="login-wordmark">
+            <h1>Alnawaa ERP</h1>
+            <p>Alnawaa Medical Group</p>
           </div>
         </div>
         <form id="loginForm" class="login-form">
-          <label>
-            Email
-            <input id="loginEmail" type="email" autocomplete="username" required>
-          </label>
-          <label>
-            Password
-            <span class="login-password-field">
-              <input id="loginPassword" type="password" autocomplete="current-password" required>
-              <button class="login-icon-action login-password-toggle" id="loginPasswordToggle" type="button" aria-label="Show password" aria-controls="loginPassword" aria-pressed="false"></button>
-            </span>
-          </label>
+          <div class="login-field">
+            <input id="loginEmail" type="email" autocomplete="username" placeholder=" " required>
+            <label for="loginEmail">Email</label>
+          </div>
+          <div class="login-field login-password-field">
+            <input id="loginPassword" type="password" autocomplete="current-password" placeholder=" " required>
+            <label for="loginPassword">Password</label>
+            <button class="login-icon-action login-password-toggle" id="loginPasswordToggle" type="button" aria-label="Show password" aria-controls="loginPassword" aria-pressed="false"></button>
+          </div>
           <button class="button primary" type="submit">Sign in</button>
-          <p class="login-error" id="loginError"></p>
+          <p class="login-error" id="loginError" role="alert"></p>
         </form>
       </div>
     </section>
 
     <div class="app-shell hidden" id="appShell">
-      <aside class="sidebar" aria-label="Main navigation">
-        <div class="brand-row">
-          <div class="brand-mark"><img src="assets/alnawaa-mark.png" alt=""></div>
-          <div>
-            <h1>AlnawaaERP</h1>
-            <p>alnawaa medical group</p>
+      <div class="shell-aurora" aria-hidden="true"></div>
+      <a class="shell-skip-link" href="#viewTitle">Skip to main content</a>
+      <aside class="sidebar" id="appSidebar" aria-label="Main navigation">
+        <div class="sidebar-brand">
+          <span class="sidebar-brand-glass" aria-hidden="true">
+            <span class="sidebar-brand-optics"></span>
+            <span class="sidebar-brand-light"></span>
+            <span class="sidebar-brand-sweep"></span>
+          </span>
+          <img class="sidebar-brand-symbol" src="/assets/alnawaa-identity.png" alt="" width="1900" height="1900">
+          <div class="sidebar-brand-copy">
+            <strong>Alnawaa ERP</strong>
+            <p>Alnawaa Medical Group</p>
           </div>
         </div>
+        <div class="sidebar-brand-rail" aria-hidden="true"><span></span></div>
 
-        <nav class="nav-list" aria-label="Primary ERP sections">
-          <button class="nav-item active" type="button" data-view="dashboard">Dashboard</button>
-          <button class="nav-item" type="button" data-view="inventory">Inventory</button>
-          <button class="nav-item" type="button" data-view="sales">Sales</button>
-          <button class="nav-item" type="button" data-view="invoices">Invoices</button>
-          <button class="nav-item" type="button" data-view="customerDebts">Customer Debts</button>
-          <button class="nav-item" type="button" data-view="purchases">Purchases</button>
-          <button class="nav-item" type="button" data-view="suppliers">Suppliers</button>
-          <button class="nav-item" type="button" data-view="customers">Customers</button>
-          <button class="nav-item" type="button" data-view="medicalReps">Medical Reps</button>
-          <button class="nav-item" type="button" data-view="partners">Partners</button>
-          <button class="nav-item" type="button" data-view="reports">Reports</button>
-          <button class="nav-item" type="button" data-view="accounting">Accounting</button>
-          <button class="nav-item" type="button" data-view="expenses">Expenses</button>
-          <button class="nav-item" type="button" data-view="payroll">Payroll</button>
-          <button class="nav-item" type="button" data-view="banking">Banking</button>
+        <button class="nav-item sidebar-mobile-toggle sidebar-glass-control" id="sidebarMenuToggle" type="button" data-icon="clipboard" aria-controls="primarySidebarNavigation sidebarUtilityNavigation" aria-expanded="false">Navigation</button>
+        <nav class="nav-list" id="primarySidebarNavigation" aria-label="Primary ERP sections">
+          <button class="nav-item active" type="button" data-view="dashboard" aria-current="page">Dashboard</button>
+          <div class="sidebar-group">
+            <button class="nav-item sidebar-group-toggle" type="button" data-icon="sales" data-label="Sales &amp; Customers" aria-expanded="false" aria-controls="sidebar-sales-links">Sales &amp; Customers</button>
+            <div class="sidebar-group-items" id="sidebar-sales-links" hidden>
+              <button class="nav-item sidebar-leaf" type="button" data-view="sales">Sales</button>
+              <button class="nav-item sidebar-leaf hidden" type="button" data-view="salesAnalytics" data-icon="sales" data-label="Sales Analytics">Sales Analytics</button>
+              <button class="nav-item sidebar-leaf" type="button" data-view="invoices">Invoices</button>
+              <button class="nav-item sidebar-leaf" type="button" data-view="customers" data-label="Customers">Customers</button>
+              <button class="nav-item sidebar-leaf" type="button" data-view="customerDebts" data-label="Customer Debts">Customer Debts</button>
+              <button class="nav-item sidebar-leaf" type="button" data-view="medicalReps">Medical Reps</button>
+            </div>
+          </div>
+          <div class="sidebar-group">
+            <button class="nav-item sidebar-group-toggle" type="button" data-icon="inventory" aria-expanded="false" aria-controls="sidebar-inventory-links">Inventory &amp; Purchasing</button>
+            <div class="sidebar-group-items" id="sidebar-inventory-links" hidden>
+              <button class="nav-item sidebar-leaf" type="button" data-view="inventory">Inventory</button>
+              <button class="nav-item sidebar-leaf" type="button" data-view="purchases">Purchases</button>
+              <button class="nav-item sidebar-leaf" type="button" data-view="suppliers">Suppliers</button>
+            </div>
+          </div>
+          <div class="sidebar-group">
+            <button class="nav-item sidebar-group-toggle" type="button" data-icon="banking" aria-expanded="false" aria-controls="sidebar-finance-links">Finance Operations</button>
+            <div class="sidebar-group-items" id="sidebar-finance-links" hidden>
+              <button class="nav-item sidebar-leaf" type="button" data-view="banking">Banking</button>
+              <button class="nav-item sidebar-leaf" type="button" data-view="expenses">Expenses</button>
+              <button class="nav-item sidebar-leaf" type="button" data-view="payroll">Payroll</button>
+            </div>
+          </div>
+          <div class="sidebar-group">
+            <button class="nav-item sidebar-group-toggle" type="button" data-icon="accounting" aria-expanded="false" aria-controls="accountingSidebarDestinations">Accounting</button>
+            <div class="sidebar-group-items" id="accountingSidebarDestinations" hidden>
+              <button class="nav-item sidebar-leaf" type="button" id="sidebarAccountingOverview" data-view="accounting">Operational Summary</button>
+              <div class="sidebar-accounting-section" role="group" aria-labelledby="accountingBooksNavLabel">
+                <div class="sidebar-section-label" id="accountingBooksNavLabel">Books and reporting</div>
+                <button class="nav-item sidebar-leaf" type="button" id="accountingReportsButton" data-accounting-destination="reports" data-accounting-text="Overview and reports" aria-controls="accountingPostedReports">Overview and reports</button>
+                <button class="nav-item sidebar-leaf" type="button" id="accountingLedgerButton" data-accounting-destination="ledger" data-accounting-text="ledger" aria-controls="accountingPostedReports" hidden>General Ledger</button>
+                <button class="nav-item sidebar-leaf" type="button" id="accountingChartButton" data-accounting-destination="chart" data-accounting-text="Chart of Accounts" aria-controls="accountingChartSurface">Chart of Accounts</button>
+                <button class="nav-item sidebar-leaf" type="button" id="accountingJournalsButton" data-accounting-destination="journals" data-accounting-text="Journal Entries" aria-controls="accountingJournalSurface">Journal Entries</button>
+                <button class="nav-item sidebar-leaf" type="button" id="accountingFinancialButton" data-accounting-destination="financial" data-accounting-text="financial" aria-controls="accountingFinancialSurface" hidden>Financial statements and close</button>
+              </div>
+              <div class="sidebar-accounting-section" role="group" aria-labelledby="accountingOperationsNavLabel">
+                <div class="sidebar-section-label" id="accountingOperationsNavLabel">Subledgers and integration</div>
+                <button class="nav-item sidebar-leaf" type="button" id="accountingSubledgerButton" data-accounting-destination="subledgers" data-accounting-text="subledgers" aria-controls="accountingSubledgerSurface">Posted subledgers</button>
+                <button class="nav-item sidebar-leaf" type="button" id="accountingSpecialistButton" data-accounting-destination="specialist" data-accounting-text="Inventory and specialist accounting" aria-controls="accountingSpecialistSurface" hidden>Inventory and specialist accounting</button>
+                <button class="nav-item sidebar-leaf" type="button" id="accountingAutomaticButton" data-accounting-destination="automatic" data-accounting-text="automatic" aria-controls="accountingAutomaticSurface" hidden>Automatic posting</button>
+              </div>
+              <div class="sidebar-accounting-section" role="group" aria-labelledby="accountingSetupNavLabel">
+                <div class="sidebar-section-label" id="accountingSetupNavLabel">Setup and controls</div>
+                <button class="nav-item sidebar-leaf" type="button" id="accountingSettingsButton" data-accounting-destination="settings" data-accounting-text="settings" aria-controls="accountingSettingsSurface">Calendar and Settings</button>
+              </div>
+            </div>
+          </div>
+          <div class="sidebar-group">
+            <button class="nav-item sidebar-group-toggle" type="button" data-icon="reports" aria-expanded="false" aria-controls="sidebar-reports-links">Operational Reports</button>
+            <div class="sidebar-group-items" id="sidebar-reports-links" hidden>
+              <button class="nav-item sidebar-leaf" type="button" data-view="reports">Reports</button>
+            </div>
+          </div>
+          <div class="sidebar-group">
+            <button class="nav-item sidebar-group-toggle" type="button" data-icon="settings" aria-expanded="false" aria-controls="sidebar-admin-links">Administration</button>
+            <div class="sidebar-group-items" id="sidebar-admin-links" hidden>
+              <button class="nav-item sidebar-leaf" type="button" data-view="partners">Partners</button>
+              <button class="nav-item sidebar-leaf" type="button" data-view="users">Users</button>
+              <button class="nav-item sidebar-leaf" type="button" data-view="settings">Settings</button>
+            </div>
+          </div>
         </nav>
 
-        <nav class="sidebar-actions" aria-label="Secondary ERP actions">
-          <button class="nav-item" type="button" data-view="settings">Settings</button>
-          <button class="nav-item" type="button" data-view="users">Users</button>
+        <nav class="sidebar-actions" id="sidebarUtilityNavigation" aria-label="Secondary ERP actions">
           <button class="sidebar-action-button" id="themeToggle" type="button" data-label="Theme" title="Toggle theme" aria-label="Toggle theme"></button>
           <button class="nav-item sidebar-logout" id="sidebarLogoutButton" type="button" data-icon="logout">Logout</button>
         </nav>
       </aside>
 
+      <button class="sidebar-glass-grip sidebar-glass-control" id="sidebarGlassGrip" type="button" aria-controls="appSidebar" aria-expanded="true" aria-label="Collapse sidebar">
+        <span class="sidebar-grip-lens" aria-hidden="true">
+          <span class="sidebar-panel-glyph">
+            <svg width="20" height="20" viewBox="0 0 20 20" focusable="false">
+              <rect x="1.5" y="3" width="17" height="14" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.65"/>
+            </svg>
+            <span class="sidebar-panel-glyph-segment">
+              <svg viewBox="0 0 6.5 9" focusable="false">
+                <rect width="6.5" height="9" rx="1" fill="currentColor"/>
+              </svg>
+            </span>
+          </span>
+        </span>
+      </button>
+      <span class="sidebar-compact-tooltip" aria-hidden="true" hidden></span>
       <main class="workspace">
         <header class="topbar">
-          <div>
-            <p id="dashboardCompanyName" class="eyebrow dashboard-company-name hidden">Alnawaa Medical Group</p>
-            <h2 id="viewTitle">Dashboard</h2>
+          <p id="dashboardCompanyName" class="eyebrow dashboard-company-name hidden">Alnawaa Medical Group</p>
+          <div class="topbar-heading">
+            <h2 id="viewTitle" tabindex="-1">Dashboard</h2>
           </div>
           <div class="topbar-actions">
             <label class="search-field">
@@ -87,9 +204,6 @@
               <input id="globalSearch" type="search" placeholder="Medicine, batch, customer, invoice">
             </label>
             <div class="topbar-action-group" aria-label="ERP actions">
-              <button class="icon-button topbar-action" id="exportData" type="button" title="Export backup" aria-label="Export backup"></button>
-              <button class="icon-button topbar-action" id="importData" type="button" title="Import backup" aria-label="Import backup"></button>
-              <input class="hidden" id="importBackupFile" type="file" accept=".json,application/json">
               <button class="icon-button topbar-action" id="languageToggle" type="button" title="Switch language" aria-label="Switch language"></button>
             </div>
             <div class="user-menu" id="userMenu">
@@ -121,60 +235,91 @@
 
         <section class="alert-strip" id="alertStrip" aria-live="polite"></section>
 
-        <section class="view active" id="dashboardView">
-          <div class="metric-grid" id="metricGrid"></div>
-          <div class="dashboard-grid">
-            <section class="panel">
-              <div class="panel-header">
-                <h3>Stock Alerts</h3>
-                <button class="button text" type="button" data-view-link="inventory">Open inventory</button>
+        <section class="view active ui-kit" id="dashboardView">
+          <div class="nx-shell nx-workspace">
+            <header class="dashboard-glass-header nx-page-head">
+              <h2 data-dashboard-title>Operations Dashboard</h2>
+              <div class="dashboard-controls">
+                <div class="segmented dashboard-mode" data-dashboard-mode role="group" aria-label="Dashboard data source" hidden>
+                  <button class="segment" type="button" data-dashboard-source="live" aria-pressed="true">Live Data</button>
+                  <button class="segment" type="button" data-dashboard-source="demo" aria-pressed="false">Demo Data</button>
+                </div>
+                <label class="dashboard-range nx-range" data-dashboard-range hidden>
+                  <span data-dashboard-range-text>Chart date range</span>
+                  <select></select>
+                </label>
               </div>
-              <div class="table-wrap compact">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Medicine</th>
-                      <th>Batch</th>
-                      <th>Stock</th>
-                      <th>Expiry</th>
-                      <th>Status</th>
-                    </tr>
-                  </thead>
-                  <tbody id="dashboardAlerts"></tbody>
-                </table>
-              </div>
-            </section>
-            <section class="panel">
-              <div class="panel-header">
-                <h3>Recent Sales</h3>
-                <button class="button text" type="button" data-view-link="sales">New sale</button>
-              </div>
-              <div class="activity-list" id="recentSales"></div>
-            </section>
+            </header>
+            <div class="dashboard-tabs segmented dashboard-view-switch" role="tablist" aria-label="Dashboard views" hidden>
+              <button class="segment" id="dashboardOperationsTab" type="button" role="tab" aria-selected="false" aria-controls="dashboardOperationsPanel" tabindex="-1" data-dashboard-tab="operations" hidden>
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 10h3l2-5 3 10 2-5h4"/></svg>
+                <span>Operations</span>
+              </button>
+              <button class="segment" id="dashboardExecutiveTab" type="button" role="tab" aria-selected="false" aria-controls="dashboardExecutivePanel" tabindex="-1" data-dashboard-tab="executive" hidden>
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 16h12M5.5 12v1m4.5-5v5m4.5-9v9"/><path d="m4.5 8 4-4 2.5 1.5L15 2"/></svg>
+                <span>Executive</span>
+              </button>
+            </div>
+            <p class="nx-demo-banner" data-dashboard-demo-notice role="status" hidden>DEMO DATA · Illustrative figures only</p>
+            <div class="dashboard-message" data-dashboard-status role="status"></div>
+            <section class="dashboard-widgets nx-bento" id="dashboardOperationsPanel" role="tabpanel" aria-labelledby="dashboardOperationsTab" tabindex="0" hidden></section>
+            <section class="dashboard-widgets nx-bento" id="dashboardExecutivePanel" role="tabpanel" aria-labelledby="dashboardExecutiveTab" tabindex="0" hidden></section>
           </div>
         </section>
 
-        <section class="view" id="inventoryView">
-          <div class="split-layout">
-            <section class="panel form-panel">
-              <div class="panel-header">
-                <h3 id="medicineFormTitle">Add Medicine</h3>
-                <button class="button text hidden" id="cancelMedicineEdit" type="button">Cancel edit</button>
+        <section class="view ui-kit" id="inventoryView">
+          <section class="panel">
+            <div class="panel-header inventory-toolbar">
+              <h3 id="medicineInventoryTitle" tabindex="-1">Medicine Inventory</h3>
+              <div class="inventory-toolbar-actions">
+                <div class="segmented" role="group" aria-label="Inventory filters">
+                  <button class="segment active" type="button" data-inventory-filter="all" aria-pressed="true" aria-controls="inventoryTable">All</button>
+                  <button class="segment" type="button" data-inventory-filter="low" aria-pressed="false" aria-controls="inventoryTable">Low stock</button>
+                  <button class="segment" type="button" data-inventory-filter="expiry" aria-pressed="false" aria-controls="inventoryTable">Expiring</button>
+                </div>
+                <button class="button primary" id="addMedicineButton" type="button" aria-haspopup="dialog" aria-controls="medicineDialog" hidden>
+                  <span aria-hidden="true">+</span> <span>Add Medicine</span>
+                </button>
               </div>
-              <form id="medicineForm" class="form-grid">
+            </div>
+            <div class="table-wrap" role="region" aria-labelledby="medicineInventoryTitle" tabindex="0">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Medicine</th>
+                    <th scope="col">Batch</th>
+                    <th scope="col">Supplier</th>
+                    <th scope="col" class="ui-number">Stock</th>
+                    <th scope="col" class="ui-number">Price</th>
+                    <th scope="col">Expiry</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="inventoryTable"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <dialog class="medicine-dialog" id="medicineDialog" aria-labelledby="medicineFormTitle" closedby="none">
+            <div class="dialog-header">
+              <h3 id="medicineFormTitle">Add Medicine</h3>
+            </div>
+            <form id="medicineForm" class="dialog-form" aria-labelledby="medicineFormTitle">
+              <fieldset class="form-grid" id="medicineFields">
                 <input id="medicineId" type="hidden">
                 <label>Medicine name<input id="medicineName" required placeholder="Medicine name"></label>
                 <label>SKU / barcode<input id="medicineSku" required placeholder="MED-001"></label>
                 <label>
                   Category
                   <select id="medicineCategory" required>
-                    <option>Analgesic</option>
-                    <option>Antibiotic</option>
-                    <option>Antihistamine</option>
-                    <option>Cardiology</option>
-                    <option>Diabetes</option>
-                    <option>Vitamins</option>
-                </select>
+                    <option value="Analgesic">Analgesic</option>
+                    <option value="Antibiotic">Antibiotic</option>
+                    <option value="Antihistamine">Antihistamine</option>
+                    <option value="Cardiology">Cardiology</option>
+                    <option value="Diabetes">Diabetes</option>
+                    <option value="Vitamins">Vitamins</option>
+                  </select>
                 </label>
                 <label>Batch number<input id="medicineBatch" required placeholder="B-2026-01"></label>
                 <label>Production date<input id="medicineProduction" type="date"></label>
@@ -185,181 +330,102 @@
                 <label>Cost price<input id="medicineCost" type="number" min="0" step="0.001" required></label>
                 <label>Selling price<input id="medicinePrice" type="number" min="0" step="0.001" required></label>
                 <label>Expiry date<input id="medicineExpiry" type="date" required></label>
-                <button class="button primary full-span" type="submit">Save medicine</button>
-              </form>
-            </section>
-
-            <section class="panel">
-              <div class="panel-header">
-                <h3>Medicine Inventory</h3>
-                <div class="segmented" role="group" aria-label="Inventory filters">
-                  <button class="segment active" type="button" data-inventory-filter="all">All</button>
-                  <button class="segment" type="button" data-inventory-filter="low">Low stock</button>
-                  <button class="segment" type="button" data-inventory-filter="expiry">Expiring</button>
-                </div>
-              </div>
-              <div class="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Medicine</th>
-                      <th>Batch</th>
-                      <th>Supplier</th>
-                      <th>Stock</th>
-                      <th>Price</th>
-                      <th>Expiry</th>
-                      <th>Status</th>
-                      <th>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody id="inventoryTable"></tbody>
-                </table>
-              </div>
-            </section>
-          </div>
+              </fieldset>
+              <p id="medicineFormError" class="field-validation-error" role="alert" tabindex="-1" hidden></p>
+            </form>
+            <div class="dialog-actions">
+              <button class="button ghost" id="cancelMedicineEdit" type="button">Cancel</button>
+              <button class="button primary" id="saveMedicineButton" type="submit" form="medicineForm">Save medicine</button>
+            </div>
+          </dialog>
         </section>
 
-        <section class="view" id="salesView">
-          <div class="split-layout">
-            <section class="panel form-panel">
-              <div class="panel-header">
-                <h3 id="saleFormTitle">New Sale</h3>
-                <span class="subtle">Creates invoice and reduces stock</span>
+        <section class="view ui-kit" id="salesAnalyticsView">
+          <section class="panel analytics-distribution">
+            <div class="analytics-heading">
+              <div><h2>Sales Analytics</h2><p>Medicine sales distribution</p></div>
+              <div class="ui-kit-toolbar-actions" role="tablist" aria-label="Sales Analytics">
+                <button class="button primary" type="button" role="tab" id="analyticsProductTab" data-analytics-tab="product" aria-selected="true" aria-controls="analyticsPanel"><svg class="app-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 5-9 5-9-5 9-5Z M3 8v9l9 5 9-5V8 M12 13v9"/></svg><span>By Product</span></button>
+                <button class="button ghost" type="button" role="tab" id="analyticsClientTab" data-analytics-tab="client" aria-selected="false" aria-controls="analyticsPanel" tabindex="-1"><svg class="app-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-8 0v2"></path><circle cx="12" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg><span>By Client</span></button>
               </div>
-              <form id="saleForm" class="form-grid">
-                <label class="full-span scanner-field">Scan barcode / SKU<input id="saleBarcode" autocomplete="off" placeholder="Scan medicine barcode here"></label>
-                <label>Customer<select id="saleCustomer" required></select></label>
-                <label>Invoice date<input id="saleDate" type="date" required></label>
-                <label>Due date<input id="saleDueDate" type="date"></label>
-                <div class="sale-items-editor full-span">
-                  <div class="sale-items-toolbar">
-                    <div>
-                      <strong>Invoice items</strong>
-                      <span class="subtle" id="saleItemsCount"></span>
-                    </div>
-                    <button class="button ghost" id="saleAddItem" type="button">Add Item</button>
-                  </div>
-                  <div class="table-wrap sale-items-wrap">
-                    <table class="sale-items-table">
-                      <thead>
-                        <tr>
-                          <th>Product</th>
-                          <th>Quantity</th>
-                          <th>Unit Price</th>
-                          <th>Line Total</th>
-                          <th>Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody id="saleItemsBody"></tbody>
-                    </table>
-                  </div>
-                  <div class="sale-total-row">
-                    <span>Invoice total</span>
-                    <strong id="saleInvoiceTotal">LYD 0.000</strong>
-                  </div>
+            </div>
+            <div id="analyticsPanel" role="tabpanel" aria-labelledby="analyticsProductTab">
+              <form class="analytics-filters">
+                <div class="analytics-toolbar">
+                  <label>Posting date from<input name="from" type="date" required></label>
+                  <label>Posting date to<input name="to" type="date" required></label>
+                  <label>Medicine search<input name="productSearch" type="search" list="analyticsProducts" maxlength="120" autocomplete="off"><datalist id="analyticsProducts"></datalist><input name="productId" type="hidden"></label>
+                  <label>Customer search<input name="clientSearch" type="search" list="analyticsClients" maxlength="120" autocomplete="off"><datalist id="analyticsClients"></datalist><input name="clientId" type="hidden"></label>
+                  <div class="analytics-filter-actions"><button class="button primary" type="submit"><svg class="app-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18l-7 8v7l-4 2v-9Z"/></svg><span>Apply filters</span></button><button class="button ghost" type="button" data-analytics-reset><svg class="app-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11a9 9 0 1 1 2 7 M3 4v7h7"/></svg><span>Reset filters</span></button></div>
                 </div>
-                <div class="sale-items-editor bonus-items-editor full-span">
-                  <div class="sale-items-toolbar">
-                    <div>
-                      <strong>Bonus</strong>
-                      <span class="subtle" id="bonusItemsCount">No bonus items</span>
-                    </div>
-                    <button class="button ghost" id="bonusAddItem" type="button">Add Bonus</button>
+                <details class="analytics-advanced">
+                  <summary>Advanced filters</summary>
+                  <div class="analytics-toolbar">
+                    <label>Product category<input name="category" type="search" list="analyticsCategories" maxlength="120" autocomplete="off"><datalist id="analyticsCategories"></datalist></label>
+                    <label>Sales representative<input data-selector="representativeId" type="search" list="analyticsReps" maxlength="160" autocomplete="off"><datalist id="analyticsReps"></datalist><input name="representativeId" type="hidden"></label>
+                    <label>Warehouse<input data-selector="warehouseId" type="search" list="analyticsWarehouses" maxlength="160" autocomplete="off"><datalist id="analyticsWarehouses"></datalist><input name="warehouseId" type="hidden"></label>
                   </div>
-                  <div class="table-wrap sale-items-wrap">
-                    <table class="sale-items-table bonus-items-table">
-                      <thead>
-                        <tr>
-                          <th>Product</th>
-                          <th>Quantity</th>
-                          <th>Price</th>
-                          <th>Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody id="bonusItemsBody"></tbody>
-                    </table>
-                  </div>
-                </div>
-                <label>
-                  Delivery status
-                  <select id="saleDeliveryStatus">
-                    <option>Ready</option>
-                    <option>Delivered</option>
-                    <option>Scheduled</option>
-                  </select>
-                </label>
-                <label>
-                  Payment method
-                  <select id="salePaymentMethod">
-                    <option>Cash</option>
-                    <option>Bank Transfer</option>
-                    <option>Cheque</option>
-                    <option>Credit / On Account</option>
-                    <option>Other</option>
-                  </select>
-                </label>
-                <label class="sale-payment-field">Amount paid now<input id="saleInitialPayment" type="number" min="0" step="0.001" value="0"></label>
-                <label class="sale-payment-field">
-                  Paid now method
-                  <select id="saleInitialPaymentMethod">
-                    <option>Cash</option>
-                    <option>Bank Transfer</option>
-                    <option>Cheque</option>
-                    <option>Other</option>
-                  </select>
-                </label>
-                <label class="sale-payment-field">Deposit to<select id="salePaymentAccount"></select></label>
-                <div class="sale-credit-summary full-span" id="saleCreditSummary"></div>
-                <label class="checkbox-field"><input id="saleExpiredOverride" type="checkbox"> Admin override for expired batch</label>
-                <label class="full-span">Notes<input id="saleNotes" placeholder="Optional invoice note"></label>
-                <div class="button-row full-span">
-                  <button class="button primary" id="saleSubmitButton" type="submit">Create invoice</button>
-                  <button class="button ghost hidden" id="cancelSaleEdit" type="button">Cancel edit</button>
-                </div>
+                </details>
               </form>
-            </section>
-
-            <section class="panel">
-              <div class="panel-header">
-                <h3>Sales Register</h3>
-                <span class="subtle" id="salesTotalLabel"></span>
+              <div class="analytics-results-bar"><p role="status" aria-live="polite" tabindex="-1"></p><div class="ui-kit-toolbar-actions"><span class="analytics-note">This page</span><button class="button ghost analytics-export-button" type="button" data-analytics-export="xlsx" title="Download Excel" aria-label="Download Excel" data-l10n-title="Download Excel" data-l10n-aria-label="Download Excel" disabled><svg class="app-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V5a2 2 0 0 1 2-2h9l5 5v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"></path><path d="M14 3v5h5"></path><path d="M8 13h8"></path><path d="M8 17h5"></path><path d="M11 9H8"></path></svg><small>XLSX</small></button><button class="button ghost analytics-export-button" type="button" data-analytics-export="pdf" title="Download PDF" aria-label="Download PDF" data-l10n-title="Download PDF" data-l10n-aria-label="Download PDF" disabled><svg class="app-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V5a2 2 0 0 1 2-2h9l5 5v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"></path><path d="M14 3v5h5"></path><path d="M8 13h8"></path><path d="M8 17h5"></path><path d="M11 9H8"></path></svg><small>PDF</small></button></div></div>
+              <p class="analytics-note">Sales value is gross invoiced value; document concessions are not allocated to medicines.</p>
+              <p class="analytics-note">Quantities use recorded stock units per medicine. Returns use their posting dates.</p>
+              <p class="analytics-note">Sales quantities exclude bonus items.</p>
+              <p class="analytics-note" data-analytics-units-note hidden>Expand each customer to see quantities per medicine; different medicines are not combined into one unit total.</p>
+              <p class="analytics-note" data-analytics-returns-note hidden>Return quantities unavailable without inventory permission.</p>
+              <div class="table-wrap" role="region" aria-label="Medicine sales distribution" tabindex="0">
+                <table data-analytics-table><thead></thead><tbody></tbody></table>
               </div>
-              <div class="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Invoice</th>
-                      <th>Customer</th>
-                      <th>Items</th>
-                      <th>Total</th>
-                      <th>Payment</th>
-                      <th>Delivery</th>
-                      <th>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody id="salesTable"></tbody>
-                </table>
-              </div>
-            </section>
-          </div>
+              <div class="analytics-pagination" data-analytics-pagination></div>
+            </div>
+          </section>
+          <dialog class="analytics-invoice" data-analytics-invoice aria-labelledby="analyticsInvoiceTitle">
+            <div class="analytics-heading"><h3 id="analyticsInvoiceTitle">Invoice details</h3><button class="button ghost" type="button" data-analytics-close>Close invoice preview</button></div>
+            <div data-analytics-invoice-content></div>
+          </dialog>
         </section>
 
-        <section class="view" id="invoicesView">
+        <section class="view ui-kit" id="salesView">
           <section class="panel">
             <div class="panel-header">
-              <h3>Invoices</h3>
-              <span class="subtle">Preview, print, and update payment status</span>
+              <h3 id="salesRegisterTitle">Sales Register</h3>
+              <div class="ui-kit-toolbar-actions"><span class="subtle" id="salesTotalLabel"></span><button class="button primary" id="newSaleButton" type="button" aria-haspopup="dialog" aria-controls="saleDialog" hidden><span aria-hidden="true">+</span> <span>New Sale</span></button></div>
             </div>
-            <div class="table-wrap">
+            <div class="table-wrap" role="region" aria-labelledby="salesRegisterTitle" tabindex="0">
               <table>
                 <thead>
                   <tr>
-                    <th>Invoice</th>
-                    <th>Date</th>
-                    <th>Customer</th>
-                    <th>Total</th>
-                    <th>Payment</th>
-                    <th>Actions</th>
+                    <th scope="col">Invoice</th>
+                    <th scope="col">Customer</th>
+                    <th scope="col">Items</th>
+                    <th scope="col">Total</th>
+                    <th scope="col">Payment</th>
+                    <th scope="col">Delivery</th>
+                    <th scope="col">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="salesTable"></tbody>
+              </table>
+            </div>
+          </section>
+        </section>
+
+        <section class="view ui-kit" id="invoicesView">
+          <section class="panel">
+            <div class="panel-header">
+              <h3 id="invoicesTableTitle">Invoices</h3>
+              <span class="subtle">Preview, print, and update payment status</span>
+            </div>
+            <div class="table-wrap" role="region" aria-labelledby="invoicesTableTitle" tabindex="0">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Invoice</th>
+                    <th scope="col">Date</th>
+                    <th scope="col">Customer</th>
+                    <th scope="col">Total</th>
+                    <th scope="col">Payment</th>
+                    <th scope="col">Actions</th>
                   </tr>
                 </thead>
                 <tbody id="invoiceTable"></tbody>
@@ -368,7 +434,7 @@
           </section>
         </section>
 
-        <section class="view" id="customerDebtsView">
+        <section class="view ui-kit" id="customerDebtsView">
           <section class="panel">
             <div class="panel-header">
               <h3>Customer Debt Summary</h3>
@@ -380,12 +446,27 @@
           <section class="panel report-filters">
             <div class="panel-header">
               <h3>Debt Filters</h3>
-              <div class="segmented" role="group" aria-label="Debt status filters">
-                <button class="segment active" type="button" data-debt-filter="all">All</button>
-                <button class="segment" type="button" data-debt-filter="due">Due</button>
-                <button class="segment" type="button" data-debt-filter="overdue">Overdue</button>
-                <button class="segment" type="button" data-debt-filter="dueSoon">Due soon</button>
-                <button class="segment" type="button" data-debt-filter="paid">Paid</button>
+              <div class="segmented debt-view-switch" role="group" aria-label="Debt status filters">
+                <button class="segment active" type="button" data-debt-filter="all" aria-pressed="true" aria-controls="customerDebtTable">
+                  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3.5" y="3.5" width="5" height="5" rx="1"/><rect x="11.5" y="3.5" width="5" height="5" rx="1"/><rect x="3.5" y="11.5" width="5" height="5" rx="1"/><rect x="11.5" y="11.5" width="5" height="5" rx="1"/></svg>
+                  <span>All</span>
+                </button>
+                <button class="segment" type="button" data-debt-filter="due" aria-pressed="false" aria-controls="customerDebtTable">
+                  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 3.5h8l2 2v11H4v-11zM7 8h6m-6 3h4"/></svg>
+                  <span>Due</span>
+                </button>
+                <button class="segment" type="button" data-debt-filter="overdue" aria-pressed="false" aria-controls="customerDebtTable">
+                  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9.1 4.4 3 14.7a1 1 0 0 0 .9 1.5h12.2a1 1 0 0 0 .9-1.5L10.9 4.4a1 1 0 0 0-1.8 0ZM10 8v3m0 2.5h.01"/></svg>
+                  <span>Overdue</span>
+                </button>
+                <button class="segment" type="button" data-debt-filter="dueSoon" aria-pressed="false" aria-controls="customerDebtTable">
+                  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="6.5"/><path d="M10 6.5V10l2.5 1.5"/></svg>
+                  <span>Due soon</span>
+                </button>
+                <button class="segment" type="button" data-debt-filter="paid" aria-pressed="false" aria-controls="customerDebtTable">
+                  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="6.5"/><path d="m7 10 2 2 4-4"/></svg>
+                  <span>Paid</span>
+                </button>
               </div>
             </div>
             <div class="form-grid">
@@ -406,18 +487,18 @@
 
           <div class="report-grid">
             <section class="panel">
-              <div class="panel-header"><h3>Customer Debts</h3></div>
-              <div class="table-wrap">
+              <div class="panel-header"><h3 id="clientDebtsTableTitle">Customer Debts</h3></div>
+              <div class="table-wrap" role="region" aria-labelledby="clientDebtsTableTitle" tabindex="0">
                 <table>
                   <thead>
                     <tr>
-                      <th>Customer</th>
-                      <th>Total Debt</th>
-                      <th>Total Paid</th>
-                      <th>Remaining Balance</th>
-                      <th>Nearest Due Date</th>
-                      <th>Status</th>
-                      <th aria-label="Actions"></th>
+                      <th scope="col">Customer</th>
+                      <th scope="col">Total Debt</th>
+                      <th scope="col">Total Paid</th>
+                      <th scope="col">Remaining Balance</th>
+                      <th scope="col">Nearest Due Date</th>
+                      <th scope="col">Status</th>
+                      <th scope="col" aria-label="Actions"></th>
                     </tr>
                   </thead>
                   <tbody id="customerDebtTable"></tbody>
@@ -426,15 +507,15 @@
             </section>
 
             <section class="panel">
-              <div class="panel-header"><h3>Aging Report</h3></div>
+              <div class="panel-header"><h3 id="clientAgingTableTitle">Aging Report</h3></div>
               <div class="report-cards aging-cards" id="agingReportCards"></div>
-              <div class="table-wrap compact aging-table-wrap">
+              <div class="table-wrap compact aging-table-wrap" role="region" aria-labelledby="clientAgingTableTitle" tabindex="0">
                 <table>
                   <thead>
                     <tr>
-                      <th>Company</th>
-                      <th>Invoice Age</th>
-                      <th>Invoices</th>
+                      <th scope="col">Company</th>
+                      <th scope="col">Invoice Age</th>
+                      <th scope="col">Invoices</th>
                     </tr>
                   </thead>
                   <tbody id="agingReportTable"></tbody>
@@ -454,10 +535,10 @@
                 <label>
                   Payment method
                   <select id="debtPaymentMethod">
-                    <option>Cash</option>
-                    <option>Bank Transfer</option>
-                    <option>Cheque</option>
-                    <option>Other</option>
+                    <option value="Cash">Cash</option>
+                    <option value="Bank Transfer">Bank Transfer</option>
+                    <option value="Cheque">Cheque</option>
+                    <option value="Other">Other</option>
                   </select>
                 </label>
                 <label>Bank/cashbox<select id="debtPaymentAccount"></select></label>
@@ -478,14 +559,43 @@
           </div>
         </section>
 
-        <section class="view" id="purchasesView">
-          <div class="split-layout">
-            <section class="panel form-panel">
-              <div class="panel-header">
-                <h3>Record Purchase</h3>
-                <span class="subtle">Adds received quantity to stock</span>
+        <section class="view ui-kit" id="purchasesView">
+          <section class="panel">
+            <div class="panel-header">
+              <h3 id="purchaseHistoryTitle">Purchase History</h3>
+              <div class="ui-kit-toolbar-actions">
+                <span class="subtle" id="purchaseTotalLabel"></span>
+                <button class="button primary" id="recordPurchaseButton" type="button" aria-haspopup="dialog" aria-controls="purchaseDialog" hidden>
+                  <span aria-hidden="true">+</span> <span>Record Purchase</span>
+                </button>
               </div>
-              <form id="purchaseForm" class="form-grid">
+            </div>
+            <div class="table-wrap" role="region" aria-labelledby="purchaseHistoryTitle" tabindex="0">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Date</th>
+                    <th scope="col">Supplier</th>
+                    <th scope="col">Medicine</th>
+                    <th scope="col" class="ui-number">Qty</th>
+                    <th scope="col" class="ui-number">Total cost</th>
+                    <th scope="col" class="ui-number">Paid / due</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="purchaseTable"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <dialog class="record-editor-dialog" id="purchaseDialog" aria-labelledby="purchaseDialogTitle" closedby="none">
+            <div class="dialog-header">
+              <h3 id="purchaseDialogTitle">Record Purchase</h3>
+              <span class="subtle">Adds received quantity to stock</span>
+            </div>
+            <form id="purchaseForm" class="dialog-form">
+              <fieldset class="form-grid">
                 <label class="full-span scanner-field">Scan barcode / SKU<input id="purchaseBarcode" autocomplete="off" placeholder="Scan received medicine barcode here"></label>
                 <label>Supplier<select id="purchaseSupplier" required></select></label>
                 <label>Medicine<select id="purchaseMedicine" required></select></label>
@@ -493,70 +603,90 @@
                 <label>Unit cost<input id="purchaseCost" type="number" min="0" step="0.001" required></label>
                 <label>Purchase date<input id="purchaseDate" type="date" required></label>
                 <label>Paid amount<input id="purchasePaidAmount" type="number" min="0" step="0.001" value="0"></label>
+                <label>Payment date<input id="purchaseInitialPaymentDate" type="date"></label>
                 <label>
                   Payment method
                   <select id="purchasePaymentMethod">
-                    <option>Cash</option>
-                    <option>Bank Transfer</option>
-                    <option>Cheque</option>
-                    <option>Other</option>
+                    <option value="Cash">Cash</option>
+                    <option value="Bank Transfer">Bank Transfer</option>
+                    <option value="Cheque">Cheque</option>
+                    <option value="Other">Other</option>
                   </select>
                 </label>
                 <label>Paid from<select id="purchasePaymentAccount"></select></label>
-                <button class="button primary full-span" type="submit">Save purchase</button>
-              </form>
-            </section>
-
-            <section class="panel">
-              <div class="panel-header">
-                <h3>Purchase History</h3>
-                <span class="subtle" id="purchaseTotalLabel"></span>
-              </div>
-              <div class="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Date</th>
-                      <th>Supplier</th>
-                      <th>Medicine</th>
-                      <th>Qty</th>
-                      <th>Total cost</th>
-                      <th>Paid / due</th>
-                      <th>Status</th>
-                      <th>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody id="purchaseTable"></tbody>
-                </table>
-              </div>
-            </section>
-          </div>
+              </fieldset>
+              <p class="field-validation-error" role="alert" tabindex="-1" hidden></p>
+            </form>
+            <div class="dialog-actions">
+              <button class="button ghost" type="button">Cancel</button>
+              <button class="button primary" type="submit" form="purchaseForm">Save purchase</button>
+            </div>
+          </dialog>
         </section>
 
-        <section class="view" id="suppliersView">
-          <div class="split-layout">
-            <section class="panel form-panel">
-              <div class="panel-header"><h3>Add Supplier</h3></div>
-              <form id="supplierForm" class="form-grid">
+        <section class="view ui-kit" id="suppliersView">
+          <section class="panel">
+            <div class="panel-header">
+              <h3 id="supplierListTitle">Suppliers</h3>
+              <button class="button primary" id="addSupplierButton" type="button" aria-haspopup="dialog" aria-controls="supplierDialog" hidden>
+                <span aria-hidden="true">+</span> <span>Add Supplier</span>
+              </button>
+            </div>
+            <div class="table-wrap" role="region" aria-labelledby="supplierListTitle" tabindex="0">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Supplier name</th>
+                    <th scope="col">Phone</th>
+                    <th scope="col">Email</th>
+                    <th scope="col">Address</th>
+                    <th scope="col" class="ui-number">Medicine batches</th>
+                    <th scope="col" class="ui-number">Payable</th>
+                    <th scope="col">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="supplierTable"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <dialog class="record-editor-dialog" id="supplierDialog" aria-labelledby="supplierDialogTitle" closedby="none">
+            <div class="dialog-header">
+              <h3 id="supplierDialogTitle">Add Supplier</h3>
+            </div>
+            <form id="supplierForm" class="dialog-form">
+              <fieldset class="form-grid">
                 <label>Supplier name<input id="supplierName" required placeholder="Alshifa Medical Supply"></label>
                 <label>Phone<input id="supplierPhone" required placeholder="+218..."></label>
                 <label>Email<input id="supplierEmail" type="email" placeholder="supply@example.com"></label>
                 <label>Address<input id="supplierAddress" placeholder="Tripoli"></label>
-                <button class="button primary full-span" type="submit">Save supplier</button>
-              </form>
-            </section>
-            <section class="panel">
-              <div class="panel-header"><h3>Suppliers</h3></div>
-              <div class="entity-grid" id="supplierCards"></div>
-            </section>
-          </div>
+              </fieldset>
+              <p class="field-validation-error" role="alert" tabindex="-1" hidden></p>
+            </form>
+            <div class="dialog-actions">
+              <button class="button ghost" type="button">Cancel</button>
+              <button class="button primary" type="submit" form="supplierForm">Save supplier</button>
+            </div>
+          </dialog>
         </section>
 
-        <section class="view" id="customersView">
-          <div class="split-layout">
-            <section class="panel form-panel">
-              <div class="panel-header"><h3 id="customerFormTitle">Add Customer</h3></div>
-              <form id="customerForm" class="form-grid">
+        <section class="view ui-kit" id="customersView">
+          <section class="panel">
+            <div class="panel-header">
+              <h3 id="clientsTableTitle">Customers</h3>
+              <button class="button primary" id="addClientButton" type="button" aria-haspopup="dialog" aria-controls="clientDialog" hidden><span aria-hidden="true">+</span> <span>Add Customer</span></button>
+            </div>
+            <div class="table-wrap" role="region" aria-labelledby="clientsTableTitle" tabindex="0">
+              <table>
+                <thead><tr><th scope="col">Customer</th><th scope="col">Contact</th><th scope="col">Medical Rep</th><th scope="col" class="ui-number">Invoices</th><th scope="col" class="ui-number">Balance</th><th scope="col" class="ui-number">Credit limit</th><th scope="col">Actions</th></tr></thead>
+                <tbody id="customerCards"></tbody>
+              </table>
+            </div>
+          </section>
+          <dialog class="record-editor-dialog" id="clientDialog" aria-labelledby="customerFormTitle" closedby="none">
+            <div class="dialog-header"><div><h3 id="customerFormTitle">Add Customer</h3></div></div>
+            <form id="customerForm" class="dialog-form" aria-labelledby="customerFormTitle">
+              <fieldset class="form-grid">
                 <input id="customerId" type="hidden">
                 <label>Customer / pharmacy<input id="customerName" required placeholder="Customer or pharmacy name"></label>
                 <label>Phone<input id="customerPhone" required placeholder="+218..."></label>
@@ -564,69 +694,40 @@
                 <label>Address<input id="customerAddress" placeholder="Benghazi"></label>
                 <label>Credit limit<input id="customerCreditLimit" type="number" min="0" step="0.001" value="0"></label>
                 <label>Medical Rep<select id="customerMedicalRep"></select></label>
-                <div class="button-row full-span">
-                  <button class="button primary" id="customerSubmitButton" type="submit">Save customer</button>
-                  <button class="button ghost hidden" id="cancelCustomerEdit" type="button">Cancel edit</button>
-                </div>
-              </form>
-            </section>
-            <section class="panel">
-              <div class="panel-header"><h3>Customers</h3></div>
-              <div class="entity-grid" id="customerCards"></div>
-            </section>
-          </div>
+              </fieldset>
+              <p class="field-validation-error" role="alert" tabindex="-1" hidden></p>
+            </form>
+            <div class="dialog-actions">
+              <button class="button ghost" id="cancelCustomerEdit" type="button">Cancel</button>
+              <button class="button primary" id="customerSubmitButton" type="submit" form="customerForm">Save customer</button>
+            </div>
+          </dialog>
         </section>
 
-        <section class="view" id="medicalRepsView">
+        <section class="view ui-kit" id="medicalRepsView">
           <div id="medicalRepsListView" class="partners-list-view">
-            <section class="panel partners-toolbar">
-              <div>
-                <h3>Medical Reps</h3>
-                <span class="subtle">Manage representatives and their assigned customers.</span>
-              </div>
-              <div class="partners-toolbar-actions">
-                <label class="panel-search medical-rep-search">
-                  <input id="medicalRepSearch" type="search" aria-label="Search medical reps" placeholder="Rep, customer, or territory">
-                </label>
-                <button class="button primary" id="openMedicalRepForm" type="button">+ Add Medical Rep</button>
-              </div>
-            </section>
-
-            <section class="panel partner-form-panel hidden" id="medicalRepFormPanel">
+            <section class="panel">
               <div class="panel-header">
                 <div>
-                  <h3 id="medicalRepFormTitle">Add Medical Rep</h3>
-                  <span class="subtle">Select existing customers to assign them to this representative.</span>
+                  <h3 id="medicalRepsTableTitle">Medical Reps</h3>
+                  <span class="subtle">Manage representatives and their assigned customers.</span>
+                </div>
+                <div class="ui-kit-toolbar-actions">
+                  <label class="panel-search medical-rep-search">
+                    <input id="medicalRepSearch" type="search" aria-label="Search medical reps" placeholder="Rep, customer, or territory">
+                  </label>
+                  <button class="button primary" id="openMedicalRepForm" type="button" aria-haspopup="dialog" aria-controls="medicalRepDialog" hidden><span aria-hidden="true">+</span> <span>Add Medical Rep</span></button>
                 </div>
               </div>
-              <form id="medicalRepForm" class="form-grid">
-                <input id="medicalRepId" type="hidden">
-                <label>Rep name<input id="medicalRepName" required placeholder="Representative name"></label>
-                <label>Phone number<input id="medicalRepPhone" type="tel" placeholder="+218..."></label>
-                <label class="full-span">Area / Territory<input id="medicalRepTerritory" placeholder="Tripoli, Benghazi..."></label>
-                <div class="full-span customer-assignment-section">
-                  <h3 class="customer-assignment-heading" id="medicalRepCustomersHeading">Assigned customers</h3>
-                  <fieldset class="customer-assignment-fieldset" aria-labelledby="medicalRepCustomersHeading">
-                    <div id="medicalRepCustomerChoices" class="customer-assignment-list"></div>
-                  </fieldset>
-                </div>
-                <div class="button-row full-span">
-                  <button class="button primary" id="medicalRepSubmitButton" type="submit">Save Medical Rep</button>
-                  <button class="button ghost" id="cancelMedicalRepEdit" type="button">Cancel</button>
-                </div>
-              </form>
-            </section>
-
-            <section class="panel">
-              <div class="table-wrap">
+              <div class="table-wrap" role="region" aria-labelledby="medicalRepsTableTitle" tabindex="0">
                 <table class="medical-reps-table">
                   <thead>
                     <tr>
-                      <th>Rep name</th>
-                      <th>Area / Territory</th>
-                      <th>Phone</th>
-                      <th>Assigned customers</th>
-                      <th>Actions</th>
+                      <th scope="col">Rep name</th>
+                      <th scope="col">Area / Territory</th>
+                      <th scope="col">Phone</th>
+                      <th scope="col">Assigned customers</th>
+                      <th scope="col">Actions</th>
                     </tr>
                   </thead>
                   <tbody id="medicalRepTable"></tbody>
@@ -643,6 +744,28 @@
               <div id="medicalRepDetail"></div>
             </section>
           </div>
+          <dialog class="record-editor-dialog" id="medicalRepDialog" aria-labelledby="medicalRepFormTitle" closedby="none">
+            <div class="dialog-header"><div><h3 id="medicalRepFormTitle">Add Medical Rep</h3><span class="subtle">Select existing customers to assign them to this representative.</span></div></div>
+            <form id="medicalRepForm" class="dialog-form" aria-labelledby="medicalRepFormTitle">
+              <fieldset class="form-grid">
+                <input id="medicalRepId" type="hidden">
+                <label>Rep name<input id="medicalRepName" required placeholder="Representative name"></label>
+                <label>Phone number<input id="medicalRepPhone" type="tel" placeholder="+218..."></label>
+                <label class="full-span">Area / Territory<input id="medicalRepTerritory" placeholder="Tripoli, Benghazi..."></label>
+                <div class="full-span customer-assignment-section">
+                  <h3 class="customer-assignment-heading" id="medicalRepCustomersHeading">Assigned customers</h3>
+                  <fieldset class="customer-assignment-fieldset" aria-labelledby="medicalRepCustomersHeading">
+                    <div id="medicalRepCustomerChoices" class="customer-assignment-list"></div>
+                  </fieldset>
+                </div>
+              </fieldset>
+              <p class="field-validation-error" role="alert" tabindex="-1" hidden></p>
+            </form>
+            <div class="dialog-actions">
+              <button class="button ghost" id="cancelMedicalRepEdit" type="button">Cancel</button>
+              <button class="button primary" id="medicalRepSubmitButton" type="submit" form="medicalRepForm">Save Medical Rep</button>
+            </div>
+          </dialog>
         </section>
 
         <section class="view" id="partnersView">
@@ -715,11 +838,11 @@
                 <label>
                   Role
                   <select id="userRole">
-                    <option>Admin</option>
-                    <option>Manager</option>
-                    <option>Pharmacist</option>
-                    <option>Sales</option>
-                    <option>Accountant</option>
+                    <option value="Admin">Admin</option>
+                    <option value="Manager">Manager</option>
+                    <option value="Pharmacist">Pharmacist</option>
+                    <option value="Sales">Sales</option>
+                    <option value="Accountant">Accountant</option>
                   </select>
                 </label>
                 <label>Email<input id="userEmail" type="email" required placeholder="user@alnawaaerp.com"></label>
@@ -727,8 +850,8 @@
                 <label>
                   Status
                   <select id="userStatus">
-                    <option>Active</option>
-                    <option>Suspended</option>
+                    <option value="Active">Active</option>
+                    <option value="Suspended">Suspended</option>
                   </select>
                 </label>
                 <button class="button primary full-span" type="submit">Save user</button>
@@ -825,6 +948,11 @@
         </section>
 
         <section class="view" id="accountingView">
+          <div class="accounting-tabs" role="tablist" aria-label="Accounting workspace">
+            <button type="button" id="accountingOperationalTab" role="tab" data-accounting-tab="operational" aria-controls="accountingOperationalPanel" aria-selected="true" data-accounting-text="operational">Operational Summary</button>
+            <button type="button" id="accountingPostedTab" role="tab" data-accounting-tab="posted" aria-controls="accountingPostedPanel" aria-selected="false" tabindex="-1" data-accounting-text="posted">Posted Accounting</button>
+          </div>
+          <div id="accountingOperationalPanel" role="tabpanel" aria-labelledby="accountingOperationalTab">
           <div class="report-grid">
             <section class="panel">
               <div class="panel-header"><h3>Accounting Summary</h3></div>
@@ -881,6 +1009,245 @@
               </div>
             </section>
           </div>
+          </div>
+          <section class="panel accounting-workspace" id="accountingPostedPanel" role="tabpanel" aria-labelledby="accountingPostedTab" hidden>
+            <div class="panel-header">
+              <div><h3 data-accounting-text="title">Posted Accounting</h3><p data-accounting-text="intro">Read-only accounting workspace. Operational summaries remain separate from posted accounting.</p></div>
+              <span class="accounting-readonly" data-accounting-text="readOnly">Read only</span>
+            </div>
+            <div class="accounting-workspace-body">
+              <p id="accountingCalendarStatus" class="accounting-status" role="status" aria-live="polite" hidden></p>
+              <button type="button" id="accountingCalendarRetry" class="mini-button" data-accounting-text="retry" hidden>Retry</button>
+              <div class="accounting-calendar" id="accountingCalendarControls" hidden>
+                <div class="accounting-calendar-field">
+                  <label for="accountingFiscalYear" data-accounting-text="year">Fiscal year</label>
+                  <select id="accountingFiscalYear" dir="ltr"></select>
+                  <div class="accounting-pager">
+                    <button type="button" id="accountingPreviousYears" class="mini-button" data-accounting-text="previousYears">Previous fiscal years page</button>
+                    <button type="button" id="accountingNextYears" class="mini-button" data-accounting-text="nextYears">Next fiscal years page</button>
+                  </div>
+                </div>
+                <div class="accounting-calendar-field">
+                  <label for="accountingPeriod" data-accounting-text="period">Accounting period</label>
+                  <select id="accountingPeriod" dir="ltr"></select>
+                  <div class="accounting-pager">
+                    <button type="button" id="accountingPreviousPeriods" class="mini-button" data-accounting-text="previousPeriods">Previous periods page</button>
+                    <button type="button" id="accountingNextPeriods" class="mini-button" data-accounting-text="nextPeriods">Next periods page</button>
+                  </div>
+                </div>
+              </div>
+              <dl id="accountingCalendarMetadata" class="accounting-metadata" hidden>
+                <div><dt data-accounting-text="currency">Base currency</dt><dd id="accountingBaseCurrency" dir="ltr"></dd></div>
+                <div><dt data-accounting-text="precision">Decimal places</dt><dd id="accountingPrecision" dir="ltr"></dd></div>
+                <div><dt data-accounting-text="cutover">Accounting cutover date</dt><dd id="accountingCutover" dir="ltr"></dd></div>
+                <div><dt data-accounting-text="range">Selected period</dt><dd id="accountingPeriodRange"></dd></div>
+                <div><dt data-accounting-text="status">Period status</dt><dd id="accountingPeriodStatus"></dd></div>
+              </dl>
+              <div class="button-row" id="accountingJournalNavigation" role="group" hidden>
+                <button type="button" class="mini-button" id="accountingFinancialBack" data-accounting-text="financialBack" hidden>Back to financial statements</button>
+                <button type="button" class="mini-button" id="accountingChartBack" hidden>Back to Chart of Accounts</button>
+                <button type="button" class="mini-button" id="accountingSpecialistBack" hidden>Back to inventory and specialist accounting</button>
+              </div>
+              <section id="accountingAutomaticSurface" class="accounting-subledgers accounting-automatic" data-l10n-data aria-labelledby="automaticHeading" hidden>
+                <h4 id="automaticHeading" tabindex="-1" data-automatic-label="statusTitle">Automatic posting operations</h4>
+                <div class="subledger-filters">
+                  <label><span data-automatic-label="report">View</span><select id="automaticReport">
+                    <option value="status">Integration status</option>
+                    <option value="operations">Captured operations</option>
+                    <option value="exceptions">Exceptions</option>
+                    <option value="policies">Policy history</option>
+                    <option value="legacy">Legacy review</option>
+                    <option value="reconciliation">Reconciliation</option>
+                  </select></label>
+                  <label id="automaticSourceControl" hidden><span data-automatic-label="sourceType">Source type</span><select id="automaticSource"></select></label>
+                </div>
+                <div class="button-row subledger-toolbar">
+                  <button type="button" id="automaticBack" class="mini-button" data-automatic-label="back" hidden>Back to operations</button>
+                  <button type="button" id="automaticReload" class="mini-button" data-automatic-label="reload">Reload</button>
+                  <button type="button" id="automaticPrevious" class="mini-button" data-automatic-label="previous" disabled>Previous</button>
+                  <button type="button" id="automaticNext" class="mini-button" data-automatic-label="next" disabled>Next</button>
+                </div>
+                <p id="automaticStatus" class="subtle" role="status"></p>
+                <div id="automaticOutput"></div>
+              </section>
+              <section id="accountingSubledgerSurface" class="accounting-subledgers" data-l10n-data aria-labelledby="subledgerHeading" hidden>
+                <h4 id="subledgerHeading" tabindex="-1" data-subledger-text="title"></h4>
+                <p class="subtle" data-subledger-text="postedOnly"></p>
+                <form id="subledgerFilters" class="accounting-settings-form">
+                  <div class="subledger-filters">
+                    <label><span data-subledger-text="area"></span><select id="subledgerArea"></select></label>
+                    <label><span data-subledger-text="report"></span><select id="subledgerView"></select></label>
+                    <label hidden><span data-subledger-text="subject"></span><select id="subledgerSubject" name="subject"></select></label>
+                    <label hidden><span data-subledger-text="from"></span><input name="from" type="date" dir="ltr"></label>
+                    <label hidden><span data-subledger-text="to"></span><input name="to" type="date" dir="ltr"></label>
+                    <label hidden><span data-subledger-text="asOf"></span><input name="asOf" type="date" dir="ltr"></label>
+                  </div>
+                  <button class="button primary" type="submit" data-subledger-text="load"></button>
+                </form>
+                <p id="subledgerStatus" class="accounting-status" role="status" aria-atomic="true"></p>
+                <div class="button-row subledger-toolbar">
+                  <button id="subledgerBack" type="button" class="mini-button" data-subledger-text="back" hidden></button>
+                  <div class="button-row" id="subledgerActions"></div>
+                </div>
+                <div id="subledgerResult"></div>
+                <button id="subledgerMore" type="button" class="mini-button" data-subledger-text="next" hidden></button>
+                <dialog id="subledgerDialog" class="account-management-dialog" aria-labelledby="subledgerModalTitle" aria-describedby="subledgerConsequence">
+                  <h4 id="subledgerModalTitle"></h4>
+                  <p id="subledgerConsequence"></p>
+                  <form id="subledgerMutation" class="accounting-settings-form">
+                    <div id="subledgerMutationFields" class="subledger-filters"></div>
+                    <p id="subledgerModalStatus" role="status" aria-atomic="true"></p>
+                    <div class="button-row subledger-toolbar">
+                      <button id="subledgerCancel" class="button ghost" type="button" data-subledger-text="cancel"></button>
+                      <button id="subledgerConfirm" class="button primary" type="submit" data-subledger-text="confirm"></button>
+                    </div>
+                  </form>
+                </dialog>
+              </section>
+              <section id="accountingSpecialistSurface" class="accounting-subledgers accounting-specialist" data-l10n-data aria-labelledby="specialistHeading" hidden>
+                <h4 id="specialistHeading" tabindex="-1" data-specialist-text="title"></h4>
+                <form id="specialistFilters" class="accounting-settings-form">
+                  <div class="subledger-filters">
+                    <label><span data-specialist-text="area"></span><select id="specialistArea"></select></label>
+                    <label><span data-specialist-text="report"></span><select id="specialistReport"></select></label>
+                  </div>
+                  <div id="specialistFilterFields" class="subledger-filters"></div>
+                  <button type="submit" class="button primary" data-specialist-text="load"></button>
+                </form>
+                <p id="specialistStatus" class="accounting-status" role="status" aria-atomic="true"></p>
+                <div class="button-row subledger-toolbar">
+                  <button type="button" class="mini-button" id="specialistBack" data-specialist-text="back" hidden></button>
+                  <div class="button-row" id="specialistActions"></div>
+                </div>
+                <div id="specialistResult"></div>
+                <button type="button" class="mini-button" id="specialistMore" data-specialist-text="next" hidden></button>
+                <dialog id="specialistDialog" class="account-management-dialog" aria-labelledby="specialistDialogTitle" aria-describedby="specialistConsequence">
+                  <h4 id="specialistDialogTitle"></h4>
+                  <p id="specialistConsequence"></p>
+                  <form id="specialistMutation" class="accounting-settings-form">
+                    <div id="specialistMutationFields" class="subledger-filters"></div>
+                    <p id="specialistFeedback" role="status" aria-atomic="true"></p>
+                    <div class="button-row subledger-toolbar">
+                      <button type="button" class="button ghost" id="specialistCancel" data-specialist-text="cancel"></button>
+                      <button type="submit" class="button primary" id="specialistConfirm" data-specialist-text="confirm"></button>
+                    </div>
+                  </form>
+                </dialog>
+              </section>
+              <div id="accountingReportsSurface">
+                <div id="accountingPostedReports" class="accounting-posted-reports"></div>
+                <section id="accountingFinancialSurface" class="accounting-subledgers accounting-financial" data-l10n-data aria-labelledby="financialHeading" hidden>
+                  <h4 id="financialHeading" tabindex="-1" data-financial-label="title"></h4>
+                  <div class="accounting-settings-form subledger-filters">
+                    <label><span data-financial-label="report"></span><select id="financialStatementReport">
+                      <option value="income-statement"></option><option value="balance-sheet"></option>
+                      <option value="cash-flow"></option><option value="earnings-review"></option>
+                      <option value="reconciliation"></option><option value="configuration"></option>
+                      <option value="cash-classifications"></option><option value="closes"></option>
+                    </select></label>
+                    <label><span data-financial-label="scope"></span><select id="financialScope">
+                      <option value="period"></option><option value="year"></option>
+                    </select></label>
+                  </div>
+                  <p id="financialStatus" class="accounting-status" role="status" aria-atomic="true"></p>
+                  <div class="button-row subledger-toolbar">
+                    <button id="financialBack" type="button" class="mini-button" data-financial-label="back" hidden></button>
+                    <button id="financialReload" type="button" class="mini-button" data-financial-label="reload"></button>
+                  </div>
+                  <div id="financialOutput"></div>
+                  <div class="accounting-pager">
+                    <button id="financialPrevious" type="button" class="mini-button" data-financial-label="previous" hidden></button>
+                    <button id="financialNext" type="button" class="mini-button" data-financial-label="next" hidden></button>
+                  </div>
+                  <dialog id="financialDialog" class="account-management-dialog" aria-labelledby="financialDialogTitle" aria-describedby="financialConsequence">
+                    <h4 id="financialDialogTitle"></h4>
+                    <p id="financialConsequence"></p>
+                    <form id="financialMutation" class="accounting-settings-form">
+                      <div id="financialFields"></div>
+                      <p id="financialFeedback" role="status" aria-atomic="true"></p>
+                      <div class="button-row subledger-toolbar">
+                        <button id="financialCancel" type="button" class="button ghost" data-financial-label="cancel"></button>
+                        <button id="financialConfirm" type="submit" class="button primary" data-financial-label="confirm"></button>
+                      </div>
+                    </form>
+                  </dialog>
+                </section>
+              </div>
+              <div id="accountingJournalSurface" hidden></div>
+              <div id="accountingChartSurface" hidden></div>
+              <section id="accountingSettingsSurface" class="accounting-settings" data-l10n-data aria-labelledby="accountingSettingsHeading" hidden>
+                <h4 id="accountingSettingsHeading" data-accounting-text="settings">Calendar and Settings</h4>
+                <p id="accountingSettingsFeedback" class="accounting-status" role="status" aria-atomic="true"></p>
+                <button id="accountingSettingsReload" class="mini-button" type="button" hidden></button>
+                <section id="accountingPeriodControls" class="accounting-period-controls" aria-labelledby="periodControlHeading" hidden>
+                  <h5 id="periodControlHeading" data-period-text="title"></h5>
+                  <p id="periodControlSelection"></p>
+                  <div id="periodControlDetails" hidden>
+                    <p id="periodControlFeedback" class="accounting-status" role="status" aria-atomic="true"></p>
+                    <p id="periodControlHint" class="subtle"></p>
+                    <div class="button-row period-control-buttons">
+                      <div id="periodControlActions" class="button-row"></div>
+                      <button id="periodControlReload" type="button" class="mini-button" data-period-text="refresh"></button>
+                    </div>
+                    <details open>
+                      <summary data-period-text="requests"></summary>
+                      <div id="periodRequestHistory"></div>
+                    </details>
+                    <details>
+                      <summary data-period-text="audit"></summary>
+                      <div id="periodAuditHistory"></div>
+                      <button id="periodAuditMore" class="mini-button" type="button" data-period-text="more" hidden></button>
+                    </details>
+                  </div>
+                  <dialog id="periodActionDialog" class="account-management-dialog" aria-labelledby="periodActionTitle" aria-describedby="periodActionDescription">
+                    <h5 id="periodActionTitle"></h5>
+                    <p id="periodActionDescription"></p>
+                    <form id="periodActionForm" class="accounting-settings-form">
+                      <fieldset>
+                        <label><span data-period-text="reason"></span><textarea id="periodActionReason" dir="auto" rows="3" maxlength="2000" required></textarea></label>
+                        <div class="button-row">
+                          <button type="button" id="periodActionCancel" class="button ghost" data-period-text="cancel"></button>
+                          <button type="submit" id="periodActionConfirm" class="button primary"></button>
+                        </div>
+                      </fieldset>
+                    </form>
+                    <p id="periodActionFeedback" role="status" aria-atomic="true"></p>
+                  </dialog>
+                </section>
+                <div id="accountingSettingsDetails" hidden>
+                  <h5 data-settings-text="configuration"></h5>
+                  <dl id="accountingSettingsSummary" class="accounting-settings-summary"></dl>
+                  <form id="accountingSetup" class="accounting-settings-form" hidden>
+                    <fieldset id="accountingSetupFields">
+                      <legend data-settings-text="setup"></legend>
+                      <label for="accountingSetupAction"><span data-settings-text="action"></span></label>
+                      <select id="accountingSetupAction"></select>
+                      <div class="accounting-settings-grid">
+                        <label hidden><span data-settings-text="cutover"></span><input id="accountingSetupCutover" name="cutoverDate" type="date" min="0001-01-01" dir="ltr" required></label>
+                        <label hidden><span data-settings-text="effective"></span><input id="accountingSetupEffective" name="effectiveDate" type="date" min="0001-01-01" dir="ltr" required></label>
+                        <label hidden><span data-settings-text="year"></span><select id="accountingSetupYear" name="fiscalYearId" dir="ltr" required></select></label>
+                        <label hidden><span data-settings-text="code"></span><input id="accountingSetupCode" name="code" maxlength="40" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,39}" dir="ltr" required></label>
+                        <label hidden><span data-settings-text="start"></span><input id="accountingSetupStart" name="startDate" type="date" min="0001-01-01" dir="ltr" required></label>
+                        <label hidden><span data-settings-text="end"></span><input id="accountingSetupEnd" name="endDate" type="date" min="0001-01-01" dir="ltr" required></label>
+                        <label class="accounting-settings-reason" hidden><span data-settings-text="reason"></span><textarea id="accountingSetupReason" name="reason" rows="2" maxlength="2000" dir="auto" required></textarea></label>
+                      </div>
+                      <button class="button primary" type="submit" data-settings-text="save"></button>
+                    </fieldset>
+                  </form>
+                  <div class="accounting-settings-history">
+                    <details open>
+                      <summary data-settings-text="policies"></summary>
+                      <div id="accountingPolicyHistory"></div>
+                    </details>
+                    <details>
+                      <summary data-settings-text="changes"></summary>
+                      <div id="accountingSettingsHistory"></div>
+                    </details>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </section>
         </section>
 
         <section class="view" id="expensesView">
@@ -899,10 +1266,10 @@
                 <label>
                   Payment method
                   <select id="expenseMethod">
-                    <option>Cash</option>
-                    <option>Bank Transfer</option>
-                    <option>Cheque</option>
-                    <option>Other</option>
+                    <option value="Cash">Cash</option>
+                    <option value="Bank Transfer">Bank Transfer</option>
+                    <option value="Cheque">Cheque</option>
+                    <option value="Other">Other</option>
                   </select>
                 </label>
                 <label>Paid from<select id="expenseAccount"></select></label>
@@ -935,10 +1302,10 @@
                 <label>
                   Payment method
                   <select id="vendorExpenseMethod">
-                    <option>Cash</option>
-                    <option>Bank Transfer</option>
-                    <option>Cheque</option>
-                    <option>Other</option>
+                    <option value="Cash">Cash</option>
+                    <option value="Bank Transfer">Bank Transfer</option>
+                    <option value="Cheque">Cheque</option>
+                    <option value="Other">Other</option>
                   </select>
                 </label>
                 <label>Paid from<select id="vendorExpenseAccount"></select></label>
@@ -1056,11 +1423,11 @@
                 <label>
                   Type
                   <select id="withdrawalType">
-                    <option>Owner withdrawals</option>
-                    <option>Employee advances</option>
-                    <option>Cash withdrawals</option>
-                    <option>Bank withdrawals</option>
-                    <option>Other withdrawals</option>
+                    <option value="Owner withdrawals">Owner withdrawals</option>
+                    <option value="Employee advances">Employee advances</option>
+                    <option value="Cash withdrawals">Cash withdrawals</option>
+                    <option value="Bank withdrawals">Bank withdrawals</option>
+                    <option value="Other withdrawals">Other withdrawals</option>
                   </select>
                 </label>
                 <label>Amount<input id="withdrawalAmount" type="number" min="0" step="0.001" required></label>
@@ -1079,8 +1446,8 @@
                 <label>
                   Type
                   <select id="bankAccountType">
-                    <option>Bank</option>
-                    <option>Cashbox</option>
+                    <option value="Bank">Bank</option>
+                    <option value="Cashbox">Cashbox</option>
                   </select>
                 </label>
                 <label>Opening balance<input id="bankOpeningBalance" type="number" min="0" step="0.001" value="0"></label>
@@ -1162,7 +1529,6 @@
               </div>
               <div class="settings-actions">
                 <div class="button-row">
-                  <button class="button primary" id="downloadBackup" type="button">Download backup</button>
                   <button class="button danger" id="resetDemo" type="button">Reset empty system</button>
                 </div>
                 <div class="audit-list" id="auditLog"></div>
@@ -1173,9 +1539,115 @@
       </main>
     </div>
 
-    <dialog id="invoiceDialog">
+    <dialog class="record-editor-dialog sale-editor-dialog ui-kit" id="saleDialog" aria-labelledby="saleFormTitle" closedby="none">
+      <div class="dialog-header"><div><h3 id="saleFormTitle">New Sale</h3><span class="subtle">Creates invoice and reduces stock</span></div></div>
+      <form id="saleForm" class="dialog-form" aria-labelledby="saleFormTitle">
+        <fieldset class="form-grid">
+          <label class="full-span scanner-field">Scan barcode / SKU<input id="saleBarcode" autocomplete="off" placeholder="Scan medicine barcode here"></label>
+          <label>Customer<select id="saleCustomer" required></select></label>
+          <label hidden>Sales representative<select id="saleRepresentative"></select></label>
+          <fieldset class="full-span" id="saleWarehouseObservations" hidden>
+            <legend>Observed warehouse allocations</legend>
+            <p>Record only confirmed stock movements. Line numbers follow the invoice and bonus lists separately.</p>
+            <div data-warehouse-observations></div>
+            <button class="button ghost" type="button" data-add-warehouse>Add allocation</button>
+          </fieldset>
+          <label>Invoice date<input id="saleDate" type="date" required></label>
+          <label>Due date<input id="saleDueDate" type="date"></label>
+          <div class="sale-items-editor full-span">
+            <div class="sale-items-toolbar">
+              <div>
+                <strong>Invoice items</strong>
+                <span class="subtle" id="saleItemsCount"></span>
+              </div>
+              <button class="button ghost" id="saleAddItem" type="button">Add Item</button>
+            </div>
+            <div class="table-wrap sale-items-wrap">
+              <table class="sale-items-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Product</th>
+                    <th scope="col">Quantity</th>
+                    <th scope="col">Unit Price</th>
+                    <th scope="col">Line Total</th>
+                    <th scope="col">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="saleItemsBody"></tbody>
+              </table>
+            </div>
+            <div class="sale-total-row">
+              <span>Invoice total</span>
+              <strong id="saleInvoiceTotal">LYD 0.000</strong>
+            </div>
+          </div>
+          <div class="sale-items-editor bonus-items-editor full-span">
+            <div class="sale-items-toolbar">
+              <div>
+                <strong>Bonus</strong>
+                <span class="subtle" id="bonusItemsCount">No bonus items</span>
+              </div>
+              <button class="button ghost" id="bonusAddItem" type="button">Add Bonus</button>
+            </div>
+            <div class="table-wrap sale-items-wrap">
+              <table class="sale-items-table bonus-items-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Product</th>
+                    <th scope="col">Quantity</th>
+                    <th scope="col">Price</th>
+                    <th scope="col">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="bonusItemsBody"></tbody>
+              </table>
+            </div>
+          </div>
+          <label>
+            Delivery status
+            <select id="saleDeliveryStatus">
+              <option value="Ready">Ready</option>
+              <option value="Delivered">Delivered</option>
+              <option value="Scheduled">Scheduled</option>
+            </select>
+          </label>
+          <label>
+            Payment method
+            <select id="salePaymentMethod">
+              <option value="Cash">Cash</option>
+              <option value="Bank Transfer">Bank Transfer</option>
+              <option value="Cheque">Cheque</option>
+              <option value="Credit / On Account">Credit / On Account</option>
+              <option value="Other">Other</option>
+            </select>
+          </label>
+          <label class="sale-payment-field">Amount paid now<input id="saleInitialPayment" type="number" min="0" step="0.001" value="0"></label>
+          <label class="sale-payment-field">Payment date<input id="saleInitialPaymentDate" type="date"></label>
+          <label class="sale-payment-field">
+            Paid now method
+            <select id="saleInitialPaymentMethod">
+              <option value="Cash">Cash</option>
+              <option value="Bank Transfer">Bank Transfer</option>
+              <option value="Cheque">Cheque</option>
+              <option value="Other">Other</option>
+            </select>
+          </label>
+          <label class="sale-payment-field">Deposit to<select id="salePaymentAccount"></select></label>
+          <div class="sale-credit-summary full-span" id="saleCreditSummary"></div>
+          <label class="checkbox-field"><input id="saleExpiredOverride" type="checkbox"> Admin override for expired batch</label>
+          <label class="full-span">Notes<input id="saleNotes" placeholder="Optional invoice note"></label>
+        </fieldset>
+        <p class="field-validation-error" role="alert" tabindex="-1" hidden></p>
+      </form>
+      <div class="dialog-actions">
+        <button class="button ghost" id="cancelSaleEdit" type="button">Cancel</button>
+        <button class="button primary" id="saleSubmitButton" type="submit" form="saleForm">Create invoice</button>
+      </div>
+    </dialog>
+
+    <dialog class="ui-kit sales-document-dialog" id="invoiceDialog" aria-labelledby="invoiceDialogTitle">
       <div class="dialog-header">
-        <h3>Invoice Preview</h3>
+        <h3 id="invoiceDialogTitle">Invoice Preview</h3>
         <button class="icon-button" id="closeInvoiceDialog" type="button" aria-label="Close invoice preview">x</button>
       </div>
       <div id="invoicePreview" class="invoice-preview"></div>
@@ -1193,7 +1665,7 @@
       </div>
     </dialog>
 
-    <dialog id="customerStatementDialog" class="statement-dialog" dir="rtl" lang="ar" aria-labelledby="customerStatementDialogTitle">
+    <dialog id="customerStatementDialog" class="statement-dialog ui-kit sales-document-dialog" dir="rtl" lang="ar" aria-labelledby="customerStatementDialogTitle">
       <div class="dialog-header">
         <h3 id="customerStatementDialogTitle">كشف حساب العميل</h3>
         <button class="icon-button" id="closeCustomerStatementDialog" type="button" aria-label="إغلاق كشف حساب العميل">x</button>
@@ -1221,9 +1693,9 @@
       </div>
     </dialog>
 
-    <dialog id="paymentDialog">
+    <dialog id="paymentDialog" class="ui-kit sales-document-dialog" aria-labelledby="paymentDialogTitle">
       <div class="dialog-header">
-        <h3>Add Payment Receipt</h3>
+        <h3 id="paymentDialogTitle">Add Payment Receipt</h3>
         <button class="icon-button" id="closePaymentDialog" type="button" aria-label="Close payment form">x</button>
       </div>
       <form id="paymentForm" class="dialog-form form-grid">
@@ -1232,10 +1704,10 @@
         <label>
           Method
           <select id="paymentMethod">
-            <option>Cash</option>
-            <option>Bank Transfer</option>
-            <option>Cheque</option>
-            <option>Other</option>
+            <option value="Cash">Cash</option>
+            <option value="Bank Transfer">Bank Transfer</option>
+            <option value="Cheque">Cheque</option>
+            <option value="Other">Other</option>
           </select>
         </label>
         <label>Bank/cashbox<select id="paymentAccount"></select></label>
@@ -1255,10 +1727,10 @@
         <label>
           Method
           <select id="supplierPaymentMethod">
-            <option>Cash</option>
-            <option>Bank Transfer</option>
-            <option>Cheque</option>
-            <option>Other</option>
+            <option value="Cash">Cash</option>
+            <option value="Bank Transfer">Bank Transfer</option>
+            <option value="Cheque">Cheque</option>
+            <option value="Other">Other</option>
           </select>
         </label>
         <label>Paid from<select id="supplierPaymentAccount"></select></label>
@@ -1270,9 +1742,9 @@
       </form>
     </dialog>
 
-    <dialog id="deliveryDialog">
+    <dialog id="deliveryDialog" class="ui-kit sales-document-dialog" aria-labelledby="deliveryDialogTitle">
       <div class="dialog-header">
-        <h3>Goods Delivery Receipt</h3>
+        <h3 id="deliveryDialogTitle">Goods Delivery Receipt</h3>
         <button class="icon-button" id="closeDeliveryDialog" type="button" aria-label="Close delivery form">x</button>
       </div>
       <form id="deliveryForm" class="dialog-form form-grid">
@@ -1364,26 +1836,38 @@
       </div>
     </dialog>
 
-    <dialog id="importDialog">
-      <div class="dialog-header">
-        <h3>Import JSON backup</h3>
-        <button class="icon-button" id="closeImportDialog" type="button" aria-label="Close import confirmation">x</button>
-      </div>
-      <div class="import-confirmation">
-        <strong id="importFileName">No file selected</strong>
-        <span id="importFileMeta">Select a JSON backup exported from this ERP.</span>
-        <p>This will replace the ERP data on this server with the selected backup.</p>
-      </div>
-      <div class="dialog-actions">
-        <button class="button ghost" id="cancelImport" type="button">Cancel</button>
-        <button class="button danger" id="confirmImport" type="button">Import backup</button>
-      </div>
-    </dialog>
 
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <div id="printArea"></div>
 
+    <script src="localization-catalog.js" defer></script>
+    <script src="localization.js" defer></script>
+    <script src="localized-dialogs.js" defer></script>
     <script src="customer-statement-layout.js" defer></script>
-    <script src="app.js?v=write-security-20260913" defer></script>
+    <script src="profit-calculation.js" defer></script>
+    <script src="accounting-workspace.js?v=sidebar-motion" defer></script>
+    <script src="accounting-settings.js" defer></script>
+    <script src="accounting-period-controls.js" defer></script>
+    <script src="accounting-subledger-contracts.js" defer></script>
+    <script src="accounting-subledgers.js" defer></script>
+    <script src="accounting-specialist-contracts.js" defer></script>
+    <script src="accounting-specialist.js" defer></script>
+    <script src="accounting-posted-reports.js" defer></script>
+    <script src="accounting-financial-statements.js" defer></script>
+    <script src="accounting-automatic-posting.js" defer></script>
+    <script src="accounting-journals.js" defer></script>
+    <script src="accounting-account-management.js" defer></script>
+    <script src="accounting-chart.js" defer></script>
+    <script src="login-logo-wheel.js?v=2" defer></script>
+    <script src="login-identity.js" defer></script>
+    <script src="brand-identity.js?v=8" defer></script>
+    <script src="ambient-aurora.js" defer></script>
+    <script src="dashboard-charts.js?v=phase-2d" defer></script>
+    <script src="dashboard-motion.js?v=brand-geometry" defer></script>
+    <script src="dashboard-demo.js?v=phase-2d" defer></script>
+    <script src="dashboard.js?v=phase-2d" defer></script>
+    <script src="debt-filter-glass.js" defer></script>
+    <script src="sales-analytics.js" defer></script>
+    <script src="app.js?v=login-formulation" defer></script>
   </body>
 </html>

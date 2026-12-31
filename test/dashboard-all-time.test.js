@@ -2,83 +2,74 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+const { readDashboard } = require("../lib/dashboard-read");
 
-const source = fs.readFileSync(path.join(__dirname, "../public/app.js"), "utf8");
-
-test("dashboard period KPIs include historical and current records while preserving the existing future cutoff", () => {
-  const metricGrid = { innerHTML: "" };
-  const state = {
-    dashboardPeriodTotals: {
-      totalSales: 150, totalPurchases: 50, paymentsReceived: 25, supplierPayments: 15,
-      expenses: 11, salaries: 7, withdrawals: 5, cogs: 30,
-    },
-    sales: [
-      { date: "2026-08-15", total: 100, items: [{ quantity: 2, unitCost: 10 }] },
-      { date: "2026-09-10", total: 50, items: [{ quantity: 1, unitCost: 10 }] },
-      { date: "2026-10-01", total: 999, items: [{ quantity: 1, unitCost: 1 }] },
-    ],
-    purchases: [{ date: "2026-08-16", total: 20 }, { date: "2026-09-11", total: 30 }, { date: "2026-10-01", total: 999 }],
-    customerPayments: [{ date: "2026-08-17", amount: 12 }, { date: "2026-09-12", amount: 13 }, { date: "2026-10-01", amount: 999 }],
-    supplierPayments: [{ date: "2026-08-18", amount: 7 }, { date: "2026-09-13", amount: 8 }, { date: "2026-10-01", amount: 999 }],
-    expenses: [
-      { date: "2026-08-19", amount: 5, source: "manual" },
-      { date: "2026-09-14", amount: 6, source: "manual" },
-      { date: "2026-08-20", amount: 500, source: "salary" },
-      { date: "2026-10-01", amount: 999, source: "manual" },
-    ],
-    salaryPayments: [{ date: "2026-08-20", netPaidAmount: 3 }, { date: "2026-09-15", netPaidAmount: 4 }, { date: "2026-10-01", netPaidAmount: 999 }],
-    withdrawals: [{ date: "2026-08-21", amount: 2 }, { date: "2026-09-16", amount: 3 }, { date: "2026-10-01", amount: 999 }],
-    medicines: [],
-    bankAccounts: [
-      { name: "Main Cashbox", currentBalance: 101 },
-      { name: "Al Nouran Bank", currentBalance: 202 },
-      { name: "Jumhouria Bank", currentBalance: 303 },
-    ],
+const query = (params) => new URLSearchParams(params);
+function context(options = {}) {
+  return {
+    user: { id: "owner" }, now: new Date("2026-09-15T12:00:00Z"), organizationWide: false,
+    canUseFeature: () => true, hasPermission: () => true, canReadPosted: async () => true,
+    source: { sales: [], purchases: [], medicines: [] }, ...options,
   };
-  const context = vm.createContext({
-    state,
-    elements: { metricGrid, dashboardAlerts: { innerHTML: "" }, recentSales: { innerHTML: "" } },
-    currentMonthStart: () => "2026-09-01",
-    currentMonthEnd: () => "2026-09-30",
-    sumByDate: (items, field, from, to) => items.filter((item) => (!from || item.date >= from) && (!to || item.date <= to))
-      .reduce((sum, item) => sum + Number(item[field] || 0), 0),
-    inDateRange: (date, from, to) => (!from || date >= from) && (!to || date <= to),
-    saleItemCostTotal: (sale) => [...(sale.items || []), ...(sale.bonusItems || [])]
-      .reduce((sum, item) => sum + Number(item.quantity || 0) * Number(item.unitCost || 0), 0),
-    customerBalances: () => [{ balance: 404 }],
-    supplierBalances: () => [{ balance: 505 }],
-    accountByName: (name) => state.bankAccounts.find((account) => account.name === name),
-    formatMoney: (value) => String(value),
-    escapeHtml: String,
-    metricValueMarkup: String,
-    iconSvg: () => "",
-    animateDashboardMetricCards: () => {},
-    daysUntil: () => 999,
-    dashboardAlertRow: () => "",
-    emptyTableRow: () => "",
-    customerName: () => "Customer",
-    saleItemsLabel: () => "Items",
-  });
-  vm.runInContext(source.slice(source.indexOf("function renderDashboard()"), source.indexOf("function renderInventory()")), context);
+}
 
-  context.renderDashboard();
+test("operational Dashboard totals preserve the UTC month cutoff, ownership, and exact thousandths beyond the browser cap", async () => {
+  const sales = Array.from({length: 6000}, (_,index) => ({ id: `sale-${index}`, date: "2026-08-01", createdBy: "owner", total: 0.001 }));
+  sales.push({id:"month-end", date:"2026-09-30", createdBy:"owner", total:0.002},
+    {id:"future", date:"2026-10-01", createdBy:"owner", total:12},
+    {id:"other-owner", date:"2026-09-30", createdBy:"other", total:1000});
+  const input = context({ source: {sales, purchases: [], medicines: []} });
+  const metrics = await readDashboard("metrics", query({view:"operations",widget:"ops.sales-total"}), input);
+  assert.equal(metrics.widgets[0].amount, "6.002");
+  assert.equal(metrics.widgets[0].through, "2026-09-30");
+  const organization = await readDashboard("metrics", query({view:"operations",widget:"ops.sales-total"}), {...input, organizationWide:true});
+  assert.equal(organization.widgets[0].amount, "1006.002");
+});
 
-  for (const [label, value] of [
-    ["Sales — All time", 150], ["Purchases — All time", 50], ["Gross profit — All time", 120],
-    ["Net profit estimate — All time", 102], ["Payments received — All time", 25],
-    ["Supplier payments — All time", 15], ["Withdrawals — All time", 5],
-    ["Expenses — All time", 11], ["Salaries — All time", 7],
-  ]) {
-    assert.match(metricGrid.innerHTML, new RegExp(`${label}[\\s\\S]*?>${value}<`));
+test("aggregate money remains exact beyond safe JS integer precision and PostgreSQL gets the owner and date predicates", async () => {
+  const prisma = { sale: { async aggregate(options) {
+    assert.deepEqual(options, {where:{createdById:"owner",date:{lte:new Date("2026-09-30")}},_sum:{total:true}});
+    return {_sum:{total:{toFixed(places){ assert.equal(places,3); return "9007199254740993.001"; }}}};
+  }}};
+  const result = await readDashboard("metrics", query({view:"operations",widget:"ops.sales-total"}), context({prisma}));
+  assert.equal(result.widgets[0].amount, "9007199254740993.001");
+});
+
+test("Executive must pass both static and effective posted grants for layout, metrics and drill-down", async () => {
+  const denied = context({canReadPosted: async () => false, readStatement(){assert.fail("unauthorized reader called");}});
+  const layout = await readDashboard("layout", query(), denied);
+  assert.deepEqual(layout.views.map((view) => view.id), ["operations"]);
+  for (const action of ["metrics", "drill-down"]) {
+    await assert.rejects(readDashboard(action, query({view:"executive",widget:"posted.income-summary"}), denied), {statusCode:403});
   }
-  for (const [label, value] of [
-    ["Customer receivables", 404], ["Supplier payables", 505], ["Cashbox balance", 101],
-    ["Al Nouran Bank", 202], ["Jumhouria Bank", 303],
-  ]) {
-    assert.match(metricGrid.innerHTML, new RegExp(`${label}[\\s\\S]*?>${value}<`));
-  }
-  assert.doesNotMatch(metricGrid.innerHTML, />999</);
+  await assert.rejects(readDashboard("metrics", query({view:"executive"}), denied), {statusCode:403});
+  const hidden = context({canUseFeature: (feature) => feature === "sales", hasPermission: (permission) => permission === "inventory"});
+  assert.deepEqual((await readDashboard("metrics", query({view:"operations"}), hidden)).widgets, []);
+  await assert.rejects(readDashboard("drill-down", query({view:"operations",widget:"ops.sales-total"}), hidden), {statusCode:403});
+  await assert.rejects(readDashboard("metrics", query("view=operations&view=executive"), denied), {statusCode:400});
+  await assert.rejects(readDashboard("metrics", query({view:"operations",widget:"posted.income-summary"}), denied), {statusCode:400});
+});
+
+test("Executive projects only canonical posted totals and coverage, with no operational fallback", async () => {
+  const parameters = query({view:"executive"});
+  const empty = await readDashboard("metrics", parameters, context());
+  assert.equal(empty.widgets[0].status, "unavailable");
+  assert.equal(Object.hasOwn(empty.widgets[0], "amounts"), false);
+  const prisma = { accountingPeriod: { async findFirst({where}) {
+    assert.equal(where.fiscalYear.companyId, "default");
+    assert.equal(where.startDate.lte.toISOString(), "2026-09-15T00:00:00.000Z");
+    return {id:"period-1"};
+  }}};
+  const input = context({prisma, async readStatement(client, action, params, id, user) {
+    assert.equal(client, prisma);
+    assert.deepEqual([action,params,id,user.id], ["income-statement",{periodId:"period-1",limit:"1"},undefined,"owner"]);
+    return { settings: {internal: true}, period: {id:"period-1",code:"SEP",startDate:"2026-09-01",endDate:"2026-09-30"},
+      warnings:["incomplete-accounting-period-coverage"], totals:{profit:{income:"5.020",expenses:"0.019",netProfit:"5.001"}}, rows:[{private:true}] };
+  }});
+  const [widget] = (await readDashboard("metrics", parameters, input)).widgets;
+  assert.equal(widget.basis, "posted-general-ledger");
+  assert.equal(widget.status, "ready");
+  assert.deepEqual(widget.amounts, {income:"5.020",expenses:"0.019",netProfit:"5.001"});
+  assert.deepEqual(widget.warnings, ["incomplete-accounting-period-coverage"]);
+  for (const field of ["rows","settings","cost","cogs"]) assert.equal(Object.hasOwn(widget,field), false);
 });

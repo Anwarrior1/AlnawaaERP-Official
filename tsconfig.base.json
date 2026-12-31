@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": true,
+    "skipLibCheck": false,
+    "forceConsistentCasingInFileNames": true,
+    "incremental": false
+  },
+  "exclude": [
+    "node_modules", "floorplan", "docs", "data", "backups",
+    "coverage", "dist", "build", "refs", "fonts", "public/assets", "public/fonts"
+  ]
+}

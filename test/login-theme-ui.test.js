@@ -9,10 +9,10 @@ const source = fs.readFileSync(path.join(__dirname, "../public/app.js"), "utf8")
 
 test("login theme action reuses the ERP theme and persisted preference", () => {
   const buttons = new Map(["themeToggle", "loginThemeToggle"].map(id=>[id, {
-    dataset: {}, innerHTML: "", setAttribute(name,value) {this[name]=value;},
+    dataset: {}, innerHTML: "", children: new Map(), querySelector(selector) { if (!this.children.has(selector)) this.children.set(selector, {innerHTML:"",textContent:""}); return this.children.get(selector); }, setAttribute(name,value) {this[name]=value;},
   }]));
   let dark; const preferences = {};
-  const context = vm.createContext({currentTheme: "light", currentLanguage: "en", t: String,
+  const context = vm.createContext({currentTheme: "light", currentLanguage: "en", t: String, AlnawaaI18n: {setText(node,value){node.textContent=value;}},
     iconSvg: name=>`<svg>${name}</svg>`, escapeHtml: String, toast: ()=>{},
     document: {getElementById: id=>buttons.get(id), body: {classList: {toggle: (name,value)=>{assert.equal(name,"theme-dark");dark=value;}}}},
     localStorage: {setItem: (key,value)=>{preferences[key]=value;}},

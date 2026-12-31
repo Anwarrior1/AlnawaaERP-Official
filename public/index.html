@@ -1251,16 +1251,19 @@
         </section>
 
         <section class="view" id="expensesView">
+          <div id="expenseSummary" class="summary-grid" aria-live="polite"></div>
           <div class="expenses-entry-grid">
             <section class="panel">
               <div class="panel-header">
                 <div>
-                  <h3>General Expenses</h3>
-                  <span class="subtle">For regular company expenses.</span>
+                  <h3>Fixed Expenses</h3>
+                  <span class="subtle">Recurring fixed operating expenses. Payroll is reported separately.</span>
                 </div>
               </div>
               <form id="expenseForm" class="form-grid">
                 <label>Date<input id="expenseDate" type="date" required></label>
+                <label>Vendor (optional)<select id="expenseVendorId"></select></label>
+                <label>Expense type<select id="expenseType"><option value="FIXED">Fixed</option><option value="VARIABLE">Variable</option></select></label>
                 <label>Description<input id="expenseDescription" required placeholder="Office supplies"></label>
                 <label>Amount<input id="expenseAmount" type="number" min="0" step="0.001" required></label>
                 <label>
@@ -1274,7 +1277,8 @@
                 </label>
                 <label>Paid from<select id="expenseAccount"></select></label>
                 <label class="full-span">Notes<input id="expenseNotes" placeholder="Expense notes"></label>
-                <button class="button primary full-span" type="submit">Save general expense</button>
+                <label class="full-span">Edit reason<input id="expenseEditReason" maxlength="500"></label>
+                <button class="button primary full-span" type="submit">Save fixed expense</button>
                 <button class="button ghost full-span hidden" id="cancelExpenseEdit" type="button">Cancel edit</button>
               </form>
             </section>
@@ -1282,8 +1286,8 @@
             <section class="panel">
               <div class="panel-header">
                 <div>
-                  <h3>Vendor Expenses</h3>
-                  <span class="subtle">For expenses associated with saved vendors.</span>
+                  <h3>Variable Expenses</h3>
+                  <span class="subtle">Activity-dependent operating expenses. Vendor is optional.</span>
                 </div>
               </div>
               <form id="vendorExpenseForm" class="form-grid">
@@ -1291,12 +1295,13 @@
                 <div class="field-group full-span">
                   <label for="vendorExpenseVendorSearch">Vendor</label>
                   <div class="inline-picker">
-                    <input id="vendorExpenseVendorSearch" list="vendorExpenseVendorOptions" required placeholder="Search vendor">
+                    <input id="vendorExpenseVendorSearch" list="vendorExpenseVendorOptions" placeholder="Search vendor">
                     <input id="vendorExpenseVendorId" type="hidden">
                     <button class="button ghost" id="openQuickVendorDialog" type="button">+ Add New Vendor</button>
                   </div>
                   <datalist id="vendorExpenseVendorOptions"></datalist>
                 </div>
+                <label>Expense type<select id="vendorExpenseType"><option value="VARIABLE">Variable</option><option value="FIXED">Fixed</option></select></label>
                 <label>Description<input id="vendorExpenseDescription" required placeholder="Printing 5,000 product boxes"></label>
                 <label>Amount<input id="vendorExpenseAmount" type="number" min="0" step="0.001" required></label>
                 <label>
@@ -1310,7 +1315,8 @@
                 </label>
                 <label>Paid from<select id="vendorExpenseAccount"></select></label>
                 <label class="full-span">Notes<input id="vendorExpenseNotes" placeholder="Expense notes"></label>
-                <button class="button primary full-span" type="submit">Save vendor expense</button>
+                <label class="full-span">Edit reason<input id="vendorExpenseEditReason" maxlength="500"></label>
+                <button class="button primary full-span" type="submit">Save variable expense</button>
                 <button class="button ghost full-span hidden" id="cancelVendorExpenseEdit" type="button">Cancel edit</button>
               </form>
             </section>
@@ -1318,12 +1324,13 @@
 
           <div class="split-layout expenses-history-grid">
             <section class="panel">
-              <div class="panel-header"><h3>General Expense History</h3></div>
+              <div class="panel-header"><h3>Fixed Expense History</h3></div>
               <div class="table-wrap">
                 <table>
                   <thead>
                     <tr>
                       <th>Date</th>
+                      <th>Vendor</th>
                       <th>Description</th>
                       <th>Amount</th>
                       <th>Payment method</th>
@@ -1338,7 +1345,7 @@
             </section>
 
             <section class="panel">
-              <div class="panel-header"><h3>Vendor Expense History</h3></div>
+              <div class="panel-header"><h3>Variable Expense History</h3></div>
               <div class="table-wrap">
                 <table>
                   <thead>
@@ -1844,6 +1851,7 @@
     <script src="localization.js" defer></script>
     <script src="localized-dialogs.js" defer></script>
     <script src="customer-statement-layout.js" defer></script>
+    <script src="expense-policy.js" defer></script>
     <script src="profit-calculation.js" defer></script>
     <script src="accounting-workspace.js?v=sidebar-motion" defer></script>
     <script src="accounting-settings.js" defer></script>

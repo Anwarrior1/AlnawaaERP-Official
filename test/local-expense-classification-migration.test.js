@@ -1,0 +1,22 @@
+"use strict";
+const { test } = require("node:test"), assert = require("node:assert/strict");
+const fs = require("node:fs"), crypto = require("node:crypto");
+const { prepare, apply } = require("../scripts/migrate-local-expense-classifications");
+const filename = process.env.ALNAWAA_LOCAL_EXPENSE_MIGRATION_PLAN;
+test("local classification migration rolls back, applies once, reruns safely and preserves decisions", { skip: !filename }, () => {
+  assert.equal(filename,"/private/tmp/aln-queue-1cecgk8a/m/expenses-classification-v1-plan.json");
+  const directory="/private/tmp/aln-queue-1cecgk8a/m/review-decisions";
+  const hashes=()=>Object.fromEntries(fs.readdirSync(directory).sort().map(name=>[name,crypto.createHash("sha256").update(fs.readFileSync(directory+"/"+name)).digest("hex")]));
+  const decisions=hashes(),plan=JSON.parse(fs.readFileSync(filename,"utf8"));
+  assert.deepEqual(prepare(),plan,"Pinned source and cash/payroll evidence must still match");
+  assert.throws(()=>apply(plan,{failAfter:5}),/Injected rollback verification/);
+  assert.deepEqual(prepare(),plan,"Failure leaves every source unchanged");
+  const result=apply(plan);
+  assert.deepEqual(result,[{classified:25,events:25,journalEntries:0,sourcePreserved:true,result:"PASS"}]);
+  assert.deepEqual(apply(plan),result,"Rerun creates neither rows nor audit duplicates");
+  const changed=structuredClone(plan);changed.rows.at(-1).hash="0".repeat(64);
+  assert.throws(()=>apply(changed),/Source fingerprint changed/);
+  assert.deepEqual(apply(plan),result,"Conflict rolls back without corrupting metadata");
+  assert.deepEqual(prepare(),plan,"Source fields and linked evidence remain exact");
+  assert.deepEqual(hashes(),decisions,"All saved Historical Review decisions remain byte-identical");
+});

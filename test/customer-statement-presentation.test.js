@@ -49,7 +49,7 @@ test("oversized payment notes paginate instead of failing or clipping to a 50pt 
 
 function presentationContext(overrides = {}) {
   const source = fs.readFileSync(path.join(__dirname, "../public/app.js"), "utf8");
-  const context = vm.createContext({ CustomerStatementLayout: require("../public/customer-statement-layout"), state: { settings }, escapeHtml: (value) => String(value)
+  const context = vm.createContext({ AlnawaaI18n: require("./helpers/localization-stub"), toastError:()=>{}, CustomerStatementLayout: require("../public/customer-statement-layout"), state: { settings }, escapeHtml: (value) => String(value)
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"), ...overrides });
   vm.runInContext(source.slice(source.indexOf("function changeCustomerStatementTextSize(event)"), source.indexOf("function renderDebtSummary(rows)")), context);
   return context;
@@ -69,17 +69,30 @@ test("Arabic markup preserves source links, isolated dates, and escaped customer
 test("printing waits for assets and retains print mode until afterprint", async () => {
   let active = false;
   let cleanup;
+  let denied = false;
+  let printed = 0;
+  let reportedError;
   const statement = calculateCustomerStatement({ customer, sales: [] });
   statement.presentation = buildCustomerStatementTemplateLayout(statement, settings);
-  const context = presentationContext({ selectedCustomerStatement: statement,
+  const context = presentationContext({ selectedCustomerStatement: statement, URLSearchParams,
+    async api(url) {
+      assert.match(url, /^\/api\/customers\/c1\/statement\?/);
+      if (denied) throw Object.assign(new Error("Access revoked"), { statusCode: 403 });
+      return { statement };
+    },
+    toastError: error => { reportedError = error; },
     elements: { printArea: { innerHTML: "", querySelectorAll: () => [] } },
     document: { fonts: { ready: Promise.resolve(), load: async () => [{ status: "loaded" }] }, body: { classList: { add: () => { active = true; }, remove: () => { active = false; } } } },
-    window: { addEventListener: (name, callback) => { assert.equal(name, "afterprint"); cleanup = callback; }, print: () => assert.equal(active, true) },
+    window: { addEventListener: (name, callback) => { assert.equal(name, "afterprint"); cleanup = callback; }, removeEventListener() {}, print: () => { printed++; assert.equal(active, true); } },
   });
   await context.printCustomerStatement();
   assert.equal(active, true);
   cleanup();
   assert.equal(active, false);
+  denied = true;
+  await context.printCustomerStatement();
+  assert.equal(reportedError.statusCode, 403);
+  assert.equal(printed, 1);
 });
 
 test("statement fonts fail explicitly rather than silently falling back", async () => {

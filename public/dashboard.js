@@ -37,7 +37,8 @@
     if (motion && element.dataset.dashboardEffects !== "off") motion.mount(element.querySelector(".nx-workspace") ?? element);
     rangeSelect.addEventListener("change", () => render());
     let session, active = false, language = "en";
-    let selected = "operations", layout = null, result = null, failed = false, pending;
+    let selected = "operations", layout = null, result = null, failed = false, pending, loading = false, pendingKey;
+    const results = new Map();
 
     const node = (tag, text, className) => {
       const entry = document.createElement(tag);
@@ -63,7 +64,8 @@
 
     function scopedWidgets(payload, usingDemo) {
       const declared = new Set(layout.views.find(({id}) => id === selected)?.widgets.map(({id}) => id));
-      const eligible = id => declared.has(id) || presentation[id]?.anchors.every(anchor => declared.has(anchor));
+      const eligible = id => declared.has(id) || ((usingDemo || selected === "executive")
+        && presentation[id]?.anchors.every(anchor => declared.has(anchor)));
       const available = new Map(payload.widgets.filter(widget => eligible(widget.id)).map(widget => [widget.id,widget]));
       const ids = presenter.layouts[selected].map(([id]) => id);
       if (!usingDemo) for (const id of ids) {
@@ -107,16 +109,19 @@
         tab.tabIndex = current ? 0 : -1;
         tab.setAttribute("aria-selected", String(current));
         panel.hidden = !current;
-        panel.setAttribute("aria-busy", String(current && !payload && !failed));
+        if (!allowed.includes(id)) panel.replaceChildren();
+        panel.setAttribute("aria-busy", String(current && loading));
         if (current && payload) {
           presenter.render(panel, {view:selected, widgets:scopedWidgets(payload, usingDemo), language, translate:label,
             range:options.find(opt => opt.id === rangeSelect.value), mode:usingDemo ? "demo" : "live",
             effects:element.dataset.dashboardEffects !== "off",
             money:value=>formatAmount(value,language), onDrill:usingDemo ? null : drillDown});
-        } else panel.replaceChildren();
+        } else if (current) panel.replaceChildren(node("p", label(failed ? "Dashboard could not be loaded." : loading ? "Loading dashboard…" : "No dashboard widgets are available for this view."), "nx-state"));
       }
-      const message = !active || usingDemo ? "" : failed ? "Dashboard could not be loaded." : !payload ? "Loading dashboard…"
-        : payload.widgets.length ? "" : "No dashboard widgets are available for this view.";
+      const message = !active || usingDemo ? "" : failed ? "Dashboard could not be loaded." : loading ? "Loading dashboard…" : !payload ? "No dashboard widgets are available for this view."
+        : selected === "executive" && payload.widgets.length && payload.widgets.every(widget => widget.status === "unavailable")
+          ? "Posted results are unavailable for the current accounting period."
+          : payload.widgets.length ? "" : "No dashboard widgets are available for this view.";
       renderMessage(message, failed && !usingDemo);
     }
 
@@ -149,39 +154,50 @@
       } else void loadLayout();
     });
 
-    function begin() {
+    function begin(key) {
+      if (loading && pendingKey === key && !pending?.signal.aborted) return null;
       pending?.abort();
       pending = new AbortController();
-      result = null;
+      pendingKey = key;
+      loading = true;
+      result = results.get(selected) || null;
       failed = false;
       render();
       return pending.signal;
     }
 
     async function loadLayout() {
-      layout = null;
-      const signal = begin();
+      const signal = begin("layout");
+      if (!signal) return;
       try {
         const response = await request("/api/dashboard/layout", { signal });
         if (signal.aborted) return;
         layout = response;
         if (!layout.views.some((view) => view.id === selected)) selected = layout.defaultView;
-        if (demo && canDemo()) render();
+        if (demo && canDemo()) { loading = false; render(); }
         else await loadMetrics();
-      } catch {
-        if (!signal.aborted) { failed = true; render(); }
+      } catch (error) {
+        if (!signal.aborted) {
+          if ([401, 403].includes(error.statusCode)) { results.clear(); layout = result = null; }
+          loading = false; failed = true; render();
+        }
       }
     }
 
     async function loadMetrics() {
-      const signal = begin();
+      if (!layout) return loadLayout();
+      const view = selected;
+      const signal = begin("metrics:" + view);
+      if (!signal) return;
       try {
         const response = await request(`/api/dashboard/metrics?view=${encodeURIComponent(selected)}`, { signal });
         if (signal.aborted) return;
         const eligible = new Set(layout.views.find((view) => view.id === selected)?.widgets.map((widget) => widget.id));
         result = { ...response, widgets: response.widgets.filter((widget) => eligible.has(widget.id)) };
+        results.set(view, result);
       } catch (error) {
         if (signal.aborted) return;
+        if ([401, 403].includes(error.statusCode)) { results.delete(view); result = null; }
         if (error.statusCode === 403 && selected !== layout.defaultView) {
           selected = layout.defaultView;
           await loadLayout();
@@ -189,6 +205,8 @@
         }
         failed = true;
       }
+      if (signal.aborted) return;
+      loading = false;
       render();
     }
 
@@ -237,6 +255,11 @@
         if (identityChanged) {
           selected = "operations";
           demo = false;
+          pending?.abort();
+          checkingDemo?.abort();
+          results.clear();
+          layout = result = null;
+          loading = false;
         }
         session = userId;
         role = userRole;
@@ -246,8 +269,9 @@
         if ((changed || identityChanged) && active && session) void loadLayout();
         else if (changed || identityChanged) {
           pending?.abort();
-          layout = result = null;
+          loading = false;
           failed = false;
+          if (identityChanged) layout = result = null;
           render();
         } else if (active && translated) render();
       },

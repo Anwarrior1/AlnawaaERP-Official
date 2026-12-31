@@ -637,6 +637,7 @@
       if (widget.scope && widget.type !== "statement") frame.append(node("bdi","nx-period",widget.scope.from + " – " + widget.scope.to));
       if (widget.asOf && widget.type !== "stock") frame.append(node("bdi","nx-period",t("As of {p0} (UTC)",{p0:widget.asOf})));
       if (widget.status === "loading") frame.append(state("Loading dashboard…"));
+      else if (widget.status === "empty") frame.append(state("No activity for this period."));
       else if (widget.status === "unavailable") frame.append(state(widget.type === "statement" ?
         "Posted results are unavailable for the current accounting period." : "Data source unavailable"));
       else if (immersive && area === "cash") {

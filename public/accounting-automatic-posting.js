@@ -246,6 +246,11 @@
     /** @param {Data} reply */
     function drawLegacy(reply) {
       output.append(node('p',t('legacyHint')));
+      if (reply.historicalReviewQueue === true) {
+        const link = node('a', locale === 'ar' ? 'قائمة مراجعة العمليات التاريخية' : 'Historical Review Queue');
+        link.href = '/historical-review.html';
+        output.append(link);
+      }
       for (const item of rows(reply.records)) {
         const box=card(output,t('unverified'));
         fields(box,{sourceId:item.id,date:item.date},['sourceId','date']);

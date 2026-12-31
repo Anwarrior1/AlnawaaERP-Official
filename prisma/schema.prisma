@@ -406,7 +406,29 @@ model SupplierPayment {
   @@index([bankAccountId])
 }
 
+model ExpenseClassification {
+  expenseId String @id
+  expense Expense @relation(fields: [expenseId], references: [id], onDelete: Restrict)
+  expense_type String?
+  route String
+  category String?
+  sourceHash String
+  reason String
+}
+
+model ExpenseClassificationEvent {
+  id String @id
+  expenseId String
+  expense Expense @relation(fields: [expenseId], references: [id], onDelete: Restrict)
+  snapshot Json
+  reason String
+  actorName String
+  at DateTime @default(now()) @db.Timestamptz(6)
+}
+
 model Expense {
+  classification ExpenseClassification?
+  classificationEvents ExpenseClassificationEvent[]
   id                   String              @id
   sortOrder            Int                 @default(0)
   expenseNumber        String              @unique

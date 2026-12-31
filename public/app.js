@@ -1,3 +1,4 @@
+/* global isOperatingExpense */
 let state = null;
 let currentUser = null;
 let csrfToken = "";
@@ -1177,7 +1178,7 @@ function firstAvailableFeature() {
 
 function applyFeatureVisibility() {
   if (!state) return;
-  document.querySelectorAll("[data-view]").forEach((button) => {
+  document.querySelectorAll("button[data-view]").forEach((button) => {
     const visible = canUseFeature(button.dataset.view);
     button.classList.toggle("hidden", !visible);
     button.disabled = !visible;
@@ -1316,6 +1317,7 @@ function hydrateSelects() {
   setSelectOptions("supplierPaymentAccount", accountOptions);
   setSelectOptions("paymentAccount", accountOptions);
   setSelectOptions("expenseAccount", accountOptions);
+  setSelectOptions("expenseVendorId", `<option value="">No vendor</option>${state.vendors.map(v => optionMarkup(v.id, v.name)).join("")}`);
   setSelectOptions("vendorExpenseAccount", accountOptions);
   hydrateVendorPicker("vendorExpense");
   setSelectOptions("salaryAccount", accountOptions);
@@ -2584,7 +2586,10 @@ function renderReports() {
   /** @type {bigint} */
   const salesTotal = sales.reduce((sum, sale) => sum + profitUnits(sale.total), 0n);
   const purchaseTotal = purchases.reduce((sum, purchase) => sum + profitUnits(purchase.total), 0n);
-  const expenseTotal = expenses.reduce((sum, expense) => sum + profitUnits(expense.amount), 0n);
+  const operatingExpenses = expenses.filter(e => isOperatingExpense(e, salaries));
+  const expenseTotal = operatingExpenses.reduce((sum, expense) => sum + profitUnits(expense.amount), 0n);
+  const fixedExpenseTotal = operatingExpenses.filter(e => e.expense_type === "FIXED").reduce((sum, e) => sum + profitUnits(e.amount), 0n);
+  const variableExpenseTotal = operatingExpenses.filter(e => e.expense_type === "VARIABLE").reduce((sum, e) => sum + profitUnits(e.amount), 0n);
   const salaryTotal = salaries.reduce((sum, salary) => sum + profitUnits(salary.netPaidAmount), 0n);
   const withdrawalTotal = withdrawals.reduce((sum, withdrawal) => sum + profitUnits(withdrawal.amount), 0n);
   const inventoryValue = state.medicines.reduce((sum, medicine) => sum + BigInt(medicine.stock ?? 0) * profitUnits(medicine.cost), 0n);
@@ -2596,8 +2601,10 @@ function renderReports() {
   elements.financialReport.innerHTML = [
     ["Sales report", financialValue(presentProfitUnits(salesTotal), "reportSales")],
     ["Purchases report", financialValue(presentProfitUnits(purchaseTotal), "purchases")],
-    ["Expense report", financialValue(presentProfitUnits(expenseTotal), "reportExpenses")],
-    ["Salary report", financialValue(presentProfitUnits(salaryTotal), "payroll")],
+    ["Fixed Expenses total", financialValue(presentProfitUnits(fixedExpenseTotal), "expenses")],
+    ["Variable Expenses total", financialValue(presentProfitUnits(variableExpenseTotal), "expenses")],
+    ["Combined operating expense total", financialValue(presentProfitUnits(expenseTotal + salaryTotal), "expenses", "payroll")],
+    ["Payroll report", financialValue(presentProfitUnits(salaryTotal), "payroll")],
     ["Withdrawal report", financialValue(presentProfitUnits(withdrawalTotal), "withdrawals")],
     ["Inventory value", financialValue(presentProfitUnits(inventoryValue), "inventory")],
     ["Gross profit", financialValue(presentProfitUnits(grossProfit), "reportSales", "saleCosts")],
@@ -2872,14 +2879,24 @@ function renderAccounting() {
 }
 
 function renderExpenses() {
-  const expenses = [...state.expenses].sort((a, b) => b.date.localeCompare(a.date));
-  const generalExpenses = expenses.filter((expense) => !expense.vendorId);
-  const vendorExpenses = expenses.filter((expense) => expense.vendorId);
+  const expenses = state.expenses.filter(e => isOperatingExpense(e, state.salaryPayments)).sort((a, b) => b.date.localeCompare(a.date));
+  const generalExpenses = expenses.filter(e => e.expense_type === "FIXED");
+  const vendorExpenses = expenses.filter(e => e.expense_type === "VARIABLE");
+  const sum = rows => rows.reduce((total, row) => total + profitUnits(row.amount), 0n);
+  const fixed = sum(generalExpenses), variable = sum(vendorExpenses);
+  const payroll = state.salaryPayments.reduce((total, row) => total + profitUnits(row.netPaidAmount), 0n);
+  document.getElementById("expenseSummary").innerHTML = [
+    ["Fixed Expenses total", financialValue(presentProfitUnits(fixed), "expenses")],
+    ["Variable Expenses total", financialValue(presentProfitUnits(variable), "expenses")],
+    ["Payroll total", financialValue(presentProfitUnits(payroll), "payroll")],
+    ["Combined operating expense total", financialValue(presentProfitUnits(sum(expenses) + payroll), "expenses", "payroll")],
+  ].map(reportCard).join("") + (expenses.some(e => !e.expense_type) ? `<p role="status">Unclassified expenses require review; they remain included in profit.</p>` : "");
 
   elements.generalExpenseTable.innerHTML = generalExpenses.length
     ? generalExpenses.map((expense) => `
         <tr>
           <td>${formatDate(expense.date)}</td>
+          <td>${escapeHtml(expense.vendorId ? vendorName(expense.vendorId) : "—")}</td>
           <td>${escapeHtml(expenseDescription(expense))}</td>
           <td>${formatMoney(expense.amount)}</td>
           <td>${ui(expense.method || "")}</td>
@@ -2888,7 +2905,7 @@ function renderExpenses() {
           <td>${expenseActions(expense)}${expenseAccountingLink(expense)}</td>
         </tr>
       `).join("")
-    : emptyTableRow("No general expenses yet.", 7);
+    : emptyTableRow("No fixed expenses yet.", 8);
 
   elements.vendorExpenseTable.innerHTML = vendorExpenses.length
     ? vendorExpenses.map((expense) => `
@@ -2903,7 +2920,7 @@ function renderExpenses() {
           <td>${expenseActions(expense)}${expenseAccountingLink(expense)}</td>
         </tr>
       `).join("")
-    : emptyTableRow("No vendor expenses yet.", 8);
+    : emptyTableRow("No variable expenses yet.", 8);
 
   document.querySelectorAll("[data-delete-expense]").forEach((button) => {
     button.addEventListener("click", () => deleteExpense(button.dataset.deleteExpense));
@@ -2930,6 +2947,8 @@ function isSalaryLinkedExpense(expense) {
 
 function expenseActions(expense) {
   if (!canManageExpenseActions()) return "";
+  if (expense.accountingLocked) return postedAccountingLink("expenses", "documents", expense.id, "Edit via accounting correction")
+    + postedAccountingLink("expenses", "documents", expense.id, "Void via accounting reversal");
   const salaryLinked = isSalaryLinkedExpense(expense);
   return AlnawaaI18n.html`<div class="table-actions expense-actions">
     <button class="table-icon-button expense-icon-action" type="button" data-edit-expense="${expense.id}" ${salaryLinked ? 'disabled' : ''} title="${salaryLinked ? 'Correct salary through Payroll' : 'Edit expense'}" aria-label="Edit ${escapeHtml(expense.expenseNumber)}">${iconSvg("pencilLine")}</button>
@@ -2941,21 +2960,25 @@ function resetExpenseEdit(vendor) {
   const prefix = vendor ? "vendorExpense" : "expense";
   if (vendor) editingVendorExpenseId = null; else editingGeneralExpenseId = null;
   document.getElementById(`${prefix}Form`).reset();
+  document.getElementById(`${prefix}EditReason`).required = false;
   if (vendor) document.getElementById("vendorExpenseVendorId").value = "";
   document.getElementById(vendor ? "cancelVendorExpenseEdit" : "cancelExpenseEdit").classList.add("hidden");
-  AlnawaaI18n.setText(document.querySelector(`#${prefix}Form button[type="submit"]`), vendor ? "Save vendor expense" : "Save general expense");
+  AlnawaaI18n.setText(document.querySelector(`#${prefix}Form button[type="submit"]`), vendor ? "Save variable expense" : "Save fixed expense");
   setDefaultFormValues();
 }
 
 function editExpense(id) {
   const expense = state.expenses.find(e => e.id === id);
   if (!expense || !canManageExpenseActions() || expense.source === "salary" || state.salaryPayments.some(s => s.expenseId === id)) return;
-  const vendor = Boolean(expense.vendorId), prefix = vendor ? "vendorExpense" : "expense";
+  const vendor = expense.expense_type === "VARIABLE", prefix = vendor ? "vendorExpense" : "expense";
+  document.getElementById(prefix + "EditReason").required = true;
+  document.getElementById(prefix + "Type").value = expense.expense_type;
   if (vendor) editingVendorExpenseId = id; else editingGeneralExpenseId = id;
   for (const [field, value] of Object.entries({ Date: expense.date, Description: expenseDescription(expense), Amount: expense.amount,
     Method: expense.method || "Cash", Account: expense.paidFromAccountId, Notes: expense.notes || "" })) {
     document.getElementById(prefix + field).value = value;
   }
+  if (!vendor) document.getElementById("expenseVendorId").value = expense.vendorId || "";
   if (vendor) {
     document.getElementById("vendorExpenseVendorId").value = expense.vendorId;
     document.getElementById("vendorExpenseVendorSearch").value = vendorName(expense.vendorId);
@@ -3969,6 +3992,9 @@ async function saveExpense(event) {
   event.preventDefault();
   const payload = {
     date: getValue("expenseDate"),
+    expense_type: getValue("expenseType"),
+    vendorId: getValue("expenseVendorId"),
+    reason: getValue("expenseEditReason"),
     description: getValue("expenseDescription"),
     amount: getNumber("expenseAmount"),
     method: getValue("expenseMethod"),
@@ -3977,7 +4003,7 @@ async function saveExpense(event) {
   };
   try {
     await api(editingGeneralExpenseId ? `/api/expenses/${encodeURIComponent(editingGeneralExpenseId)}` : "/api/expenses", { method: editingGeneralExpenseId ? "PUT" : "POST", body: payload });
-    toast("General expense saved.");
+    toast("Fixed expense saved.");
     resetExpenseEdit(false);
     await reloadData();
     setDefaultFormValues();
@@ -3992,13 +4018,14 @@ async function saveVendorExpense(event) {
   const originalVendor = originalExpense ? findVendor(originalExpense.vendorId) : null;
   const vendorId = originalVendor && getValue("vendorExpenseVendorSearch").trim().toLowerCase() === originalVendor.name.toLowerCase()
     ? originalVendor.id : syncVendorPickerSelection("vendorExpense");
-  if (!vendorId) {
-    toast("Choose a saved vendor or add a new vendor.");
-    document.getElementById("vendorExpenseVendorSearch").focus();
+  if (getValue("vendorExpenseVendorSearch").trim() && !vendorId) {
+    toast("Choose a saved vendor or clear the optional vendor field.");
     return;
   }
   const payload = {
     date: getValue("vendorExpenseDate"),
+    expense_type: getValue("vendorExpenseType"),
+    reason: getValue("vendorExpenseEditReason"),
     vendorId,
     description: getValue("vendorExpenseDescription"),
     amount: getNumber("vendorExpenseAmount"),
@@ -4008,7 +4035,7 @@ async function saveVendorExpense(event) {
   };
   try {
     await api(editingVendorExpenseId ? `/api/expenses/${encodeURIComponent(editingVendorExpenseId)}` : "/api/expenses", { method: editingVendorExpenseId ? "PUT" : "POST", body: payload });
-    toast("Vendor expense saved.");
+    toast("Variable expense saved.");
     resetExpenseEdit(true);
     await reloadData();
     setDefaultFormValues();
@@ -5331,8 +5358,11 @@ async function exportReportCsv() {
   else state.purchases.filter((purchase) => inDateRange(purchase.date, from, to) && (!supplierId || purchase.supplierId === supplierId))
     .forEach((purchase) => rows.push(["Purchases", purchase.date, supplierName(purchase.supplierId), medicineName(purchase.medicineId), purchase.total]));
   if (financialStatus("reportExpenses") !== "ready") rows.push(["expenses", "", "", financialStatusLabel(financialStatus("reportExpenses")), ""]);
-  else state.expenses.filter((expense) => inDateRange(expense.date, from, to))
-    .forEach((expense) => rows.push(["Expenses", expense.date, expenseDescription(expense), expense.expenseNumber, expense.amount]));
+  else state.expenses.filter(expense => isOperatingExpense(expense, state.salaryPayments) && inDateRange(expense.date, from, to))
+    .forEach((expense) => rows.push([expense.expense_type === "FIXED" ? "Fixed Expenses" : expense.expense_type === "VARIABLE" ? "Variable Expenses" : "Unclassified Expenses", expense.date, expenseDescription(expense), expense.expenseNumber, expense.amount]));
+  if (financialStatus("payroll") !== "ready") rows.push(["Payroll", "", "", financialStatusLabel(financialStatus("payroll")), ""]);
+  else state.salaryPayments.filter(salary => inDateRange(salary.date, from, to))
+    .forEach(salary => rows.push(["Payroll", salary.date, salary.employeeName, salary.id, salary.netPaidAmount]));
   downloadText(`AlnawaaERP-report-${new Date().toISOString().slice(0, 10)}.csv`, rows.map((row) => row.map(csvCell).join(",")).join("\n"), "text/csv");
 }
 

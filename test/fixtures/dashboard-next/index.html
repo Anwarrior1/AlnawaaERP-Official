@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Alnawaa ERP · Phase 2C</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/localization.css">
+  <link rel="stylesheet" href="/next.css">
+  <script defer src="/localization-catalog.js"></script>
+  <script defer src="/localization.js"></script>
+  <script defer src="/accounting-workspace.js"></script>
+  <script defer src="/next-charts.js"></script>
+  <script defer src="/next-data.js"></script>
+  <script defer src="/next-preview.js"></script>
+</head>
+<body>
+  <main class="nx-shell">
+    <header class="nx-masthead">
+      <div class="nx-brand">
+        <img src="/assets/alnawaa-mark.png" alt="" width="42" height="42">
+        <div><strong>Alnawaa ERP</strong><span data-nx-copy="Alnawaa Medical Group"></span></div>
+      </div>
+      <nav class="nx-nav" aria-label="Dashboard views">
+        <button class="nx-nav-item" type="button" data-nx-view="operations" aria-pressed="true" data-nx-copy="Operations"></button>
+        <button class="nx-nav-item" type="button" data-nx-view="executive" aria-pressed="false" data-nx-copy="Executive"></button>
+      </nav>
+      <div class="nx-tools">
+        <button type="button" id="nx-language" lang="ar">العربية</button>
+        <button type="button" id="nx-theme"><span></span></button>
+      </div>
+    </header>
+    <p class="nx-demo-banner" data-nx-copy="Illustrative data only. No ERP database is connected."></p>
+    <section class="nx-workspace" aria-labelledby="nx-title">
+      <header class="nx-page-head">
+        <h1 id="nx-title"></h1>
+        <label class="nx-range">
+          <span data-nx-copy="Chart date range"></span>
+          <select id="nx-range"></select>
+        </label>
+      </header>
+      <div id="nx-dashboard" class="nx-bento"></div>
+    </section>
+  </main>
+</body>
+</html>

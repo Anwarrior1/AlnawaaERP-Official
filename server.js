@@ -7,6 +7,8 @@ const { runAutomaticPostingCycle } = require("./lib/automatic-posting-worker");
 const { writeAccountingControls } = require("./lib/accounting-controls-write");
 const { readAccountingControls } = require("./lib/accounting-controls-reports");
 const { assertAccountingRequest } = require("./lib/accounting-controls");
+const historicalReview = require("./lib/historical-review-queue");
+const { isPayrollExpense, isOperatingExpense, validateExpenseType } = require("./public/expense-policy");
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -458,7 +460,7 @@ async function handleApi(request, response, url) {
     return;
   }
 
-  const currentSession = await getCurrentSession(request);
+  const currentSession = await getCurrentSession(request, url.pathname !== "/api/historical-review");
   const currentUser = currentSession ? currentUserForSession(currentSession) : null;
   if (!currentSession || !currentUser) {
     sendJson(response, 401, { error: "Authentication required" });
@@ -526,6 +528,39 @@ async function handleApi(request, response, url) {
     return;
   }
 
+  if (url.pathname === "/api/historical-review") {
+    if (!historicalReview.enabled(process.env) || activeStorage.kind !== "postgres") {
+      throwError("Historical review is unavailable", 404);
+    }
+    requireFeature(currentUser, "accounting");
+    if (currentUser.role !== "Admin") throwError("Historical review requires an administrator", 403);
+    requirePermission(currentUser, "all");
+    response.setHeader("Cache-Control", "no-store");
+    if (!["GET", "POST"].includes(request.method || "")) throwError("Method not allowed", 405);
+    const directory = historicalReview.reviewDirectory(process.env.ALNAWAA_HISTORICAL_REVIEW_DIR, ROOT);
+    const mode = url.searchParams.get("mode");
+    if (mode !== null && mode !== "proposals") throwError("Invalid historical review view", 400);
+    const cases = await historicalReview.readCases(getPrisma(), { includeProposals: mode === "proposals" });
+    if (request.method === "GET") {
+      const offset = Number(url.searchParams.get("offset") || "0");
+      if (!Number.isSafeInteger(offset) || offset < 0) throwError("Invalid review offset", 400);
+      const page = cases.slice(offset, offset + 50).map(item => {
+        const decision = historicalReview.readDecision(directory, item.key);
+        return { ...item, status: decision ? (decision.sourceVersion === item.sourceVersion ? decision.action : "source-changed") : "pending", decision };
+      });
+      sendJson(response, 200, { cases: page, nextOffset: offset + 50 < cases.length ? offset + 50 : null,
+        csrfToken: currentSession.csrfToken });
+    } else {
+      const input = await readJsonBody(request);
+      assertAllowedKeys(input, ["key", "sourceVersion", "action", "reason", "classification", "evidenceReference"]);
+      const item = cases.find(candidate => candidate.key === input.key);
+      if (!item) throwError("Historical review case is no longer available", 409);
+      const decision = historicalReview.recordDecision(directory, item, input, currentUser);
+      sendJson(response, 200, { decision });
+    }
+    return;
+  }
+
   if (activeStorage.kind === "postgres") await assertAccountingRequest(getPrisma(), currentUser, request.method, url.pathname);
 
   if (activeStorage.kind === "postgres" && isStateChangingMethod(request.method) && requiresIdempotency(url.pathname)) {
@@ -566,7 +601,12 @@ async function handleApi(request, response, url) {
       const kind = operation && !operation[2] ? "operation" : ({ [base]: "status", [`${base}/policies`]: "policies", [`${base}/operations`]: "operations", [`${base}/legacy-review`]: "legacy-review", [`${base}/reconciliation`]: "reconciliation" })[url.pathname];
       if (!kind) throwError("Unknown automatic posting report", 404);
       const query = Object.fromEntries(url.searchParams); if (query.kind || query.operationId) throwError("Use the canonical report route", 400);
-      sendJson(response, 200, await readAutomaticPosting(getPrisma(), currentUser, { ...query, kind, ...(operation ? { operationId: decodeRecordId(operation[1], "Canonical operation id") } : {}) }));
+      const result = await readAutomaticPosting(getPrisma(), currentUser, { ...query, kind, ...(operation ? { operationId: decodeRecordId(operation[1], "Canonical operation id") } : {}) });
+      sendJson(response, 200, {
+        ...result,
+        ...(kind === "legacy-review" && currentUser.role === "Admin" && hasPermission(currentUser, "all") && historicalReview.enabled(process.env)
+          ? { historicalReviewQueue: true } : {}),
+      });
     } else {
       if (request.method !== "POST") throwError("Unsupported automatic posting operation", 405);
       const action = url.pathname === `${base}/policies` ? "propose-policy" : policy ? `${policy[2] === "activate" ? "activate" : "void"}-policy` : operation?.[2] ? "prepare" : plan?.[2];
@@ -1772,7 +1812,7 @@ async function handleApi(request, response, url) {
     requireFeature(currentUser, "expenses");
     replayIdempotentRequest(currentUser);
     const body = await readJsonBody(request);
-    assertAllowedKeys(body, ["date", "vendorId", "description", "amount", "method", "accountId", "notes"]);
+    assertAllowedKeys(body, ["date", "vendorId", "description", "amount", "method", "accountId", "notes", "expense_type", "reason"]);
     const expense = createExpense(body, currentUser);
     await saveDatabase(requestDatabase());
     sendJson(response, 201, { expense });
@@ -1785,7 +1825,8 @@ async function handleApi(request, response, url) {
     requireFeature(currentUser, "expenses");
     replayIdempotentRequest(currentUser);
     const body = await readJsonBody(request);
-    assertAllowedKeys(body, ["date", "vendorId", "description", "amount", "method", "accountId", "notes"]);
+    assertAllowedKeys(body, ["date", "vendorId", "description", "amount", "method", "accountId", "notes", "expense_type", "reason"]);
+    await assertExpenseAccountingMutable(decodeRecordId(expenseMatch[1], "Expense id"));
     const expense = updateExpense(decodeRecordId(expenseMatch[1], "Expense id"), body, currentUser);
     await saveDatabase(requestDatabase());
     sendJson(response, 200, { expense });
@@ -1795,6 +1836,7 @@ async function handleApi(request, response, url) {
     requirePermission(currentUser, "manageExpenses");
     requireFeature(currentUser, "expenses");
     replayIdempotentRequest(currentUser);
+    await assertExpenseAccountingMutable(decodeRecordId(expenseMatch[1], "Expense id"));
     const expense = deleteExpense(decodeRecordId(expenseMatch[1], "Expense id"), currentUser, { reason: await readVoidReason(request) });
     await saveDatabase(requestDatabase());
     sendJson(response, 200, { expense });
@@ -3370,7 +3412,31 @@ function deleteSupplierPayment(paymentId, currentUser, reason = "Administrative 
   return payment;
 }
 
+async function assertExpenseAccountingMutable(id) {
+  if (activeStorage.kind !== "postgres") return;
+  const prisma = getPrisma();
+  const [claim, alias, document] = await Promise.all([
+    prisma.journalSourceClaim.findFirst({ where: { sourceType: "expense", sourceId: id } }),
+    prisma.automaticSourceAlias.findFirst({ where: { sourceType: "expense", sourceId: id } }),
+    prisma.expenseRevenueDocument.findFirst({ where: { sourceSnapshot: { path: ["expenseId"], equals: id } } }),
+  ]);
+  if (claim || alias || document) throwError("Posted expense is protected. Use Accounting > Expenses correction/reversal workflow; the original source remains unchanged.", 409);
+}
+
+function assertExpenseOperationalMutable(expense, payrollCorrection = false) {
+  if ((requestDatabase().financialVoids || []).some(v => v.entityType === "expense" && v.entityId === expense.id)) throwError("Expense has already been voided", 409);
+  if (!payrollCorrection && isPayrollExpense(expense, requestDatabase().salaryPayments)) throwError("Salary-linked expenses must be corrected through the protected payroll workflow", 409);
+  if (expense.assetRoutingPending || expense.expenseRoute === "ASSET_PENDING") throwError("Expense awaits protected fixed asset routing", 409);
+  const transaction = requestDatabase().accountTransactions.find(item => item.id === expense.accountTransactionId);
+  if (!transaction || transaction.reversed || transaction.sourceId !== expense.id || transaction.amount !== -expense.amount
+    || transaction.accountId !== expense.paidFromAccountId || transaction.date !== expense.date || transaction.type !== "withdrawal") {
+    throwError("Expense posting is inconsistent; reconcile it before editing or voiding", 409);
+  }
+  return transaction;
+}
+
 function createExpense(body, currentUser, source = "expense") {
+  const expense_type = source === "salary" ? null : validateExpenseType(body.expense_type);
   const amount = moneyNumber(body.amount);
   if (!amount || amount <= 0) throwError("Expense amount must be greater than zero", 400);
   const account = requireAccount(body.accountId || defaultCashAccount().id);
@@ -3382,6 +3448,7 @@ function createExpense(body, currentUser, source = "expense") {
   const expense = {
     id: newId("exp"),
     expenseNumber: `EXP-${requestDatabase().settings.nextExpense++}`,
+    expense_type,
     date: normalizeDateOnly(body.date),
     category,
     description,
@@ -3415,24 +3482,19 @@ function createExpense(body, currentUser, source = "expense") {
 function updateExpense(expenseId, body, currentUser) {
   const expense = requestDatabase().expenses.find((item) => item.id === expenseId);
   if (!expense) throwError("Expense not found", 404);
-  if (expense.source === "salary" || requestDatabase().salaryPayments.some((salary) => salary.expenseId === expense.id)) {
-    throwError("Salary-linked expenses must be corrected through the protected payroll workflow", 409);
-  }
-  const transaction = requestDatabase().accountTransactions.find((item) => item.id === expense.accountTransactionId);
-  if (!transaction || transaction.reversed || transaction.sourceId !== expense.id || transaction.amount !== -expense.amount
-    || transaction.accountId !== expense.paidFromAccountId) {
-    throwError("Expense posting is inconsistent; reconcile it before editing", 409);
-  }
+  const transaction = assertExpenseOperationalMutable(expense);
+  const expense_type = validateExpenseType(body.expense_type);
+  const reason = cleanText(body.reason || "");
+  if (!reason || reason.length > 500) throwError("An edit reason of 1–500 characters is required", 400);
   const amount = moneyNumber(body.amount);
   if (!amount || amount <= 0) throwError("Expense amount must be greater than zero", 400);
   const account = requireAccount(body.accountId);
   const vendor = body.vendorId ? requireVendor(body.vendorId, { allowInactive: body.vendorId === expense.vendorId }) : null;
-  if (Boolean(vendor) !== Boolean(expense.vendorId)) throwError("Expense type cannot be changed", 400);
   const description = cleanText(body.description || "");
   if (!description) throwError("Expense description is required", 400);
   const date = normalizeDateOnly(body.date);
   const before = JSON.stringify({ ...expense, posting: { ...transaction } });
-  Object.assign(expense, { date, description, amount, method: cleanText(body.method || "Cash"),
+  Object.assign(expense, { date, description, amount, expense_type, vendorId: vendor?.id || "", method: cleanText(body.method || "Cash"),
     paidFromAccountId: account.id, paidFromAccountName: account.name, notes: cleanText(body.notes || ""),
     updatedBy: currentUser.id, updatedAt: new Date().toISOString() });
   if (vendor) expense.vendorId = vendor.id;
@@ -3440,7 +3502,7 @@ function updateExpense(expenseId, body, currentUser) {
   Object.assign(transaction, { accountId: account.id, accountName: account.name, date,
     description: `${expense.expenseNumber} ${description}`, amount: -amount });
   updateAccountBalances(requestDatabase());
-  addAudit(currentUser, "expense:update", `${expense.expenseNumber} before=${before} after=${JSON.stringify(expense)}`);
+  addAudit(currentUser, "expense:update", JSON.stringify({ document: expense.expenseNumber, reason, before: JSON.parse(before), after: expense, postingAfter: transaction }));
   return expense;
 }
 
@@ -3449,9 +3511,12 @@ function deleteExpense(expenseId, currentUser, options = {}) {
   if (index === -1) throwError("Expense not found", 404);
 
   const expense = requestDatabase().expenses[index];
+  assertExpenseOperationalMutable(expense, Boolean(options.skipSalaryRemoval));
+  const reason = cleanText(options.reason || "");
+  if (!reason) throwError("A void reason is required", 400);
+  // Retain both the source row and its pre-reversal audit snapshot.
+  recordFinancialVoid("expense", expense, currentUser, reason, expense.expenseNumber);
   reverseAccountTransaction(expense.accountTransactionId);
-  requestDatabase().expenses.splice(index, 1);
-  recordFinancialVoid("expense", expense, currentUser, options.reason || "Administrative void", expense.expenseNumber);
 
   if (expense.source === "salary" && !options.skipSalaryRemoval) {
     for (const salary of requestDatabase().salaryPayments.filter((item) => item.expenseId === expense.id)) {
@@ -4296,14 +4361,14 @@ function applyLocalSessionChanges(changes = {}) {
   sessions.set(session.token, session);
 }
 
-/** @param {ApiRequest} request @returns {Promise<ActiveSession | null>} */
-async function getCurrentSession(request) {
+/** @param {ApiRequest} request @param {boolean} [revokeExpired] @returns {Promise<ActiveSession | null>} */
+async function getCurrentSession(request, revokeExpired = true) {
   const token = getCookie(request, SESSION_COOKIE);
   if (!token) return null;
   if (activeStorage.kind === "postgres") {
     const session = await activeStorage.getSession(sessionTokenHash(token));
     if (!session || session.revokedAt || session.expiresAt.getTime() <= Date.now()) {
-      if (session && !session.revokedAt) await activeStorage.revokeSession(sessionTokenHash(token));
+      if (revokeExpired && session && !session.revokedAt) await activeStorage.revokeSession(sessionTokenHash(token));
       return null;
     }
     return {
@@ -4589,8 +4654,9 @@ function sanitizeDatabase(source, user) {
   const boundedPurchaseIds = new Set(access.purchases ? boundedRecords(source.purchases).map(purchase => purchase.id) : []);
   const supplierPayments = access.purchases
     ? source.supplierPayments.filter(payment => boundedPurchaseIds.has(payment.purchaseId)) : [];
-  const expenses = access.expenses
-    ? source.expenses.filter(expense => access.payroll || expense.source !== "salary") : [];
+  const voidedExpenses = new Set((source.financialVoids || []).filter(v => v.entityType === "expense").map(v => v.entityId));
+  const expenses = access.expenses ? source.expenses
+    .filter(expense => !voidedExpenses.has(expense.id) && isOperatingExpense(expense, source.salaryPayments)) : [];
   const eligiblePaymentLookup = access.sales || access.purchases || access.expenses || access.payroll ||
     ((access.invoices || access.debts) && hasPermission(user, "createPaymentReceipts"));
   const paymentAccounts = eligiblePaymentLookup ? source.bankAccounts

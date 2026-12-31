@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>مراجعة العمليات التاريخية · Alnawaa ERP</title>
+  <link rel="stylesheet" href="/historical-review.css">
+  <script src="/historical-review.js" defer></script>
+</head>
+<body>
+  <main>
+    <a href="/">العودة إلى ERP</a>
+    <h1>مراجعة العمليات التاريخية</h1>
+    <p>تُحفظ القرارات في سجل مراجعة محلي. الترحيل خارج هذه الشاشة.</p>
+    <nav aria-label="عروض المراجعة">
+      <a href="/historical-review.html">الحالات الموقوفة</a>
+      <a href="/historical-review.html?mode=proposals">الاقتراحات المحاسبية</a>
+    </nav>
+    <p id="historicalReviewStatus" role="status" aria-live="polite"></p>
+    <section id="historicalReviewCases" aria-label="الحالات التاريخية"></section>
+    <button type="button" id="historicalReviewNext" hidden>الحالات التالية</button>
+  </main>
+</body>
+</html>

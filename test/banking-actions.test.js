@@ -8,7 +8,7 @@ const vm = require("node:vm");
 test("banking history icons use existing per-action permissions and accessible labels", () => {
   const source = fs.readFileSync(path.resolve(__dirname, "../public/app.js"), "utf8");
   const code = source.slice(source.indexOf("function canManageBankingHistory("), source.indexOf("function resetBankingEdit("));
-  const state = { permissions: ["all"] }, context = { state, escapeHtml: s=>s, iconSvg: name=>`<svg data-icon="${name}"></svg>` };
+  const state = { permissions: ["all"] }, context = { AlnawaaI18n: require("./helpers/localization-stub"), state, escapeHtml: s=>s, iconSvg: name=>`<svg data-icon="${name}"></svg>` };
   vm.createContext(context);vm.runInContext(code,context);
   for (const kind of ["withdrawal", "transfer"]) {
     const html = context.bankingHistoryActions(kind, { id:"record-1", transferNumber:"TRF-1", type:"Withdrawal" });

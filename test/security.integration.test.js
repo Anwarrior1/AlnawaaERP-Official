@@ -18,13 +18,14 @@ const NEW_ADMIN_PASSWORD = `Rotate!A${crypto.randomUUID().replaceAll("-", "")}`;
 let dataDir;
 let baseUrl;
 let processHandle;
+/** @type {Awaited<ReturnType<typeof login>>} */
 let admin;
 let salesA;
 let salesB;
 let medicineId;
 
 before(async () => {
-  dataDir = fs.mkdtempSync("/private/tmp/alnawaa-security-test-");
+  dataDir = fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(), "alnawaa-security-test-"));
   const port = await freePort();
   baseUrl = `http://127.0.0.1:${port}`;
   processHandle = spawn(process.execPath, ["server.js"], {
@@ -32,6 +33,7 @@ before(async () => {
     env: {
       ...process.env,
       NODE_ENV: "test",
+      DATABASE_URL: "",
       PORT: String(port),
       HOST: "127.0.0.1",
       ALNAWAA_DATA_DIR: dataDir,
@@ -121,14 +123,16 @@ test("expense edits reconcile the existing posting and retain financial protecti
   const readOnly = await login("expense-read@example.org", managerPassword);
   assert.ok(!(await request("/api/bootstrap", { session: readOnly })).payload.permissions.includes("manageExpenses"));
   for (const vendorId of ["", vendor.payload.vendor.id]) {
-    const body = { date: "2026-09-13", vendorId, description: "Before edit", amount: 12.5, method: "Cash", accountId: "acct-cashbox", notes: "Original" };
+    const body = { expense_type: "VARIABLE", date: "2026-09-13", vendorId, description: "Before edit", amount: 12.5, method: "Cash", accountId: "acct-cashbox", notes: "Original" };
     const created = await request("/api/expenses", { method: "POST", session, body });
     assert.equal(created.status, 201);
     const expense = created.payload.expense;
     assert.equal((await request(`/api/expenses/${expense.id}`, { method: "PUT", session: readOnly, body })).status, 403);
     assert.equal((await request(`/api/expenses/${expense.id}`, { method: "DELETE", session: readOnly, body: { reason: "Unauthorized" } })).status, 403);
     const before = JSON.parse(fs.readFileSync(path.join(dataDir, "database.json")));
-    const changes = { ...body, vendorId: vendorId ? replacementVendor.payload.vendor.id : "", date: "2026-09-14", description: "Edited expense", amount: 25.125, accountId: account.payload.account.id, method: "Bank Transfer", notes: "Updated" };
+    assert.equal((await request(`/api/expenses/${expense.id}`, { method: "PUT", session, body })).status, 400);
+    assert.equal((await request(`/api/expenses/${expense.id}`, { method: "PUT", session: { ...session, csrfToken: "invalid" }, body: { ...body, reason: "Denied" } })).status, 403);
+    const changes = { ...body, reason: "Verified expense correction", vendorId: vendorId ? replacementVendor.payload.vendor.id : "", date: "2026-09-14", description: "Edited expense", amount: 25.125, accountId: account.payload.account.id, method: "Bank Transfer", notes: "Updated" };
     for (let i = 0; i < 2; i++) {
       const updated = await request(`/api/expenses/${expense.id}`, { method: "PUT", session, body: changes });
       assert.equal(updated.status, 200);
@@ -151,6 +155,9 @@ test("expense edits reconcile the existing posting and retain financial protecti
     assert.equal((await request(`/api/expenses/${expense.id}`, { method: "DELETE", session, body: {} })).status, 400);
     assert.equal((await request(`/api/expenses/${expense.id}`, { method: "DELETE", session, body: { reason: "Expense edit regression void" } })).status, 200);
     const deleted = JSON.parse(fs.readFileSync(path.join(dataDir, "database.json")));
+    assert.ok(deleted.expenses.some(e => e.id === expense.id), "Voiding retains the original expense row");
+    assert.ok(deleted.financialVoids.some(v => v.entityType === "expense" && v.entityId === expense.id && v.snapshot.amount === 25.125));
+    assert.ok(deleted.auditLogs.some(a => a.action === "expense:update" && a.detail.includes("Verified expense correction")));
     assert.equal(deleted.bankAccounts.find(a => a.id === changes.accountId).currentBalance, 1000);
   }
   const salary = await request("/api/salaries", { method: "POST", session, body: { employeeName: "Protected Edit Salary", month: "2026-08", baseSalary: 100, deductions: 0, bonuses: 0, advances: 0, netPaidAmount: 100, accountId: "acct-cashbox", notes: "" } });
@@ -171,6 +178,25 @@ test("authentication is required and sessions use protected cookie attributes", 
   assert.match(admin.setCookie, /Priority=High/);
   assert.doesNotMatch(admin.setCookie, /;\s*Secure(?:;|$)/);
   assert.ok(admin.csrfToken);
+});
+
+test("operational security validates JSON objects and declared user roles at the transport boundary", async () => {
+  const malformed = await request("/api/login", { method: "POST", body: ["not an object"] });
+  assert.equal(malformed.status, 400);
+  assert.equal(malformed.payload.error, "A JSON object is required");
+
+  const invalidRole = await request("/api/users", {
+    method: "POST",
+    session: admin,
+    body: {
+      name: "Unsupported role",
+      email: "unsupported-role@example.org",
+      role: "Contractor",
+      password: SALES_PASSWORD,
+    },
+  });
+  assert.equal(invalidRole.status, 400);
+  assert.equal(invalidRole.payload.error, "Invalid role");
 });
 
 test("server recalculates price authority and prevents cross-user invoice access", async () => {
@@ -498,7 +524,7 @@ test("atomic idempotency completes with the financial mutation and replays witho
       state.transactionCalls += 1;
       const snapshot = JSON.parse(JSON.stringify({ revision: state.revision, accountWrites: state.accountWrites, idempotency: [...state.idempotency.entries()] }));
       try {
-        await callback(transactionClient);
+        return await callback(transactionClient);
       } catch (error) {
         state.revision = snapshot.revision;
         state.accountWrites = snapshot.accountWrites;
@@ -539,7 +565,7 @@ test("a failed idempotent financial write leaves no reservation or partial state
     async $transaction(callback) {
       const snapshot = JSON.parse(JSON.stringify({ revision: state.revision, accountWrites: state.accountWrites, idempotency: [...state.idempotency.entries()] }));
       try {
-        await callback(transactionClient);
+        return await callback(transactionClient);
       } catch (error) {
         state.revision = snapshot.revision;
         state.accountWrites = snapshot.accountWrites;
@@ -579,7 +605,7 @@ test("unresolved idempotency records fail closed and password/session changes ro
     async $transaction(callback) {
       const snapshot = JSON.parse(JSON.stringify({ revision: state.revision, idempotency: [...state.idempotency.entries()], sessions: state.sessions }));
       try {
-        await callback(transactionClient);
+        return await callback(transactionClient);
       } catch (error) {
         state.revision = snapshot.revision;
         state.idempotency = new Map(snapshot.idempotency);
@@ -633,6 +659,7 @@ test("a failed targeted persistence transaction does not commit a partial revisi
   const noOpModel = { deleteMany: async () => {}, upsert: async () => {}, createMany: async () => {} };
   const transactionClient = new Proxy({}, {
     get(_target, name) {
+      if (name === "$queryRaw") return inventoryAuditContextQuery;
       if (name === "companySettings") {
         return {
           async updateMany({ where }) {
@@ -669,10 +696,20 @@ test("a failed targeted persistence transaction does not commit a partial revisi
   assert.equal(state.committed, false);
 });
 
+async function inventoryAuditContextQuery(strings, ...values) {
+  if (strings.join("?") === "SELECT to_regprocedure('ac_context(text,text,text,text,jsonb,text)') IS NOT NULL AS installed") return [{ installed: false }];
+  assert.match(strings.join("?"), /set_config\('alnawaa\.inventory_context'/);
+  const context = JSON.parse(values[0]);
+  assert.equal(context.origin, "operational-persistence");
+  assert.equal(Object.hasOwn(context, "requestHash"), false);
+  return [{ set_config: values[0] }];
+}
+
 function transactionClientFor(state, noOpModel, options = {}) {
   const compound = (input) => `${input.userId}:${input.method}:${input.path}:${input.key}`;
   return new Proxy({}, {
     get(_target, name) {
+      if (name === "$queryRaw") return inventoryAuditContextQuery;
       if (name === "companySettings") {
         return {
           async updateMany({ where }) {
@@ -738,6 +775,38 @@ function transactionClientFor(state, noOpModel, options = {}) {
   });
 }
 
+test("Task D JSON rename failure leaves the committed bank state intact and permits retry", async () => {
+  const session = await login(ADMIN_EMAIL, NEW_ADMIN_PASSWORD);
+  const file = path.join(dataDir, "database.json");
+  const saved = file + ".task-d";
+  const read = async () => {
+    const result = await request("/api/bootstrap", { session });
+    assert.equal(result.status, 200);
+    return result.payload;
+  };
+  const before = await read();
+  const payment = { date: "2026-09-03", description: "Task D fixture expense", amount: 1,
+    accountId: "acct-cashbox", method: "Cash", notes: "" };
+  fs.renameSync(file, saved);
+  fs.mkdirSync(file);
+  try {
+    const failed = await request("/api/expenses", { method: "POST", session, body: payment });
+    assert.equal(failed.status, 500);
+    assert.deepEqual(await read(), before);
+  } finally {
+    fs.rmdirSync(file);
+    fs.renameSync(saved, file);
+  }
+  const committed = await request("/api/expenses", { method: "POST", session, body: payment });
+  assert.equal(committed.status, 201, JSON.stringify(committed.payload));
+  const after = await read();
+  assert.equal(after.expenses.length, before.expenses.length + 1);
+  assert.equal(after.accountTransactions.length, before.accountTransactions.length + 1);
+  const cash = result => result.bankAccounts.find(account => account.id === "acct-cashbox").currentBalance;
+  assert.equal(cash(after), cash(before) - 1);
+  assert.ok(JSON.parse(fs.readFileSync(file, "utf8")).expenses.some(expense => expense.id === committed.payload.expense.id));
+});
+
 function saleBody(customerId, unitPrice) {
   return {
     customerId,
@@ -755,16 +824,25 @@ function saleBody(customerId, unitPrice) {
   };
 }
 
+/** @param {string} email @param {string} password */
 async function login(email, password) {
   const response = await request("/api/login", { method: "POST", body: { email, password } });
   assert.equal(response.status, 200);
-  return { ...response, cookie: cookieValue(response.setCookie), csrfToken: response.payload.csrfToken };
+  const csrfToken = response.payload.csrfToken;
+  assert.equal(typeof csrfToken, "string");
+  return { ...response, cookie: cookieValue(response.setCookie), csrfToken };
 }
 
+/**
+ * @param {string} pathname
+ * @param {{method?: string, cookie?: string, session?: {cookie: string, csrfToken: string}, body?: unknown}} [options]
+ */
 async function request(pathname, options = {}) {
   const method = options.method || "GET";
+  /** @type {Record<string, string>} */
   const headers = {};
-  if (options.cookie || options.session?.cookie) headers.cookie = options.cookie || options.session.cookie;
+  const cookie = options.cookie || options.session?.cookie;
+  if (cookie) headers.cookie = cookie;
   if (options.session?.csrfToken && ["POST", "PUT", "PATCH", "DELETE"].includes(method) && pathname !== "/api/login") {
     headers["x-csrf-token"] = options.session.csrfToken;
   }
@@ -778,6 +856,7 @@ async function request(pathname, options = {}) {
   return { status: response.status, payload, setCookie: response.headers.get("set-cookie") || "" };
 }
 
+/** @param {string} setCookie */
 function cookieValue(setCookie) {
   return setCookie.split(";")[0];
 }
@@ -821,3 +900,112 @@ async function runNode(args, extraEnv) {
     child.on("exit", (code) => resolve({ code, stdout, stderr }));
   });
 }
+
+test("signed backup preflight rejects unresolved historical fields before restore and accepts a complete backup", async () => {
+  const session = await login(ADMIN_EMAIL, NEW_ADMIN_PASSWORD);
+  const exported = await request("/api/export", {session});
+  assert.equal(exported.status, 200);
+  const raw = structuredClone(exported.payload.data);
+  raw.sales.push({id: "unresolved-restore-sale", date: "1900-02-29", total: "2.000",
+    customerId: "no-fixture-customer", items: [{unitPrice: "2.000", unitCost: "0.000", lineTotal: "2.000"}]});
+  const { createSignedBackup } = require("../lib/security");
+  const backup = createSignedBackup(raw, "0123456789abcdefghijklmnopqrstuvwxyzABCDEF");
+  const before = fs.readFileSync(path.join(dataDir, "database.json"));
+  const body = {confirmation: "RESTORE", currentPassword: NEW_ADMIN_PASSWORD, backup};
+  const unauthorized = await request("/api/import", {method: "POST", body});
+  assert.equal(unauthorized.status, 401);
+  assert.equal(unauthorized.payload.integrity, undefined);
+  const tampered = structuredClone(backup);
+  tampered.data.sales.at(-1).date = "2020-01-01";
+  const badSignature = await request("/api/import", {method: "POST", session, body: {...body, backup: tampered}});
+  assert.equal(badSignature.status, 403);
+  assert.equal(badSignature.payload.integrity, undefined);
+  const rejected = await request("/api/import", {method: "POST", session, body});
+  assert.equal(rejected.status, 422, JSON.stringify(rejected.payload));
+  assert.ok(rejected.payload.integrity.issues.some(fact => fact.source.id === "unresolved-restore-sale"
+    && fact.fieldPath === "date" && fact.status === "invalid"));
+  assert.ok(!JSON.stringify(rejected.payload).includes("1900-02-29"));
+  assert.deepEqual(fs.readFileSync(path.join(dataDir, "database.json")), before);
+  const restored = await request("/api/import", {method: "POST", session, body: {...body, backup: exported.payload}});
+  assert.equal(restored.status, 200, JSON.stringify(restored.payload));
+});
+
+test("read-only legacy JSON exposes authorized invoice totals and withholds unknown cost metrics", async t => {
+  const temp = fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(), "alnawaa-read-only-cost-"));
+  const raw = JSON.parse(fs.readFileSync(path.join(dataDir, "database.json"), "utf8"));
+  raw.customers.push({id: "cost-inspection-customer", name: "Inspection client", phone: ""});
+  raw.suppliers.push({id: "cost-inspection-supplier", name: "Inspection supplier", phone: ""});
+  raw.medicines.push({id: "cost-inspection-medicine", name: "Inspection item", supplierId: "cost-inspection-supplier",
+    stock: 100, price: 108, cost: 94});
+  raw.sales.push({id: "cost-inspection-invoice", invoiceNumber: "INSPECT-COST", customerId: "cost-inspection-customer",
+    date: "2025-03-01", total: 10, items: [{medicineId: "cost-inspection-medicine", quantity: 1,
+      unitPrice: 10, lineTotal: 10, unitCost: "private invalid historical literal"}]});
+  const file = path.join(temp, "database.json");
+  const bytes = JSON.stringify(raw);
+  fs.writeFileSync(file, bytes, {mode: 0o600});
+  const oldUrl = baseUrl;
+  const port = await freePort();
+  const child = spawn(process.execPath, ["server.js"], {cwd: ROOT, env: {
+    PATH: process.env.PATH, DATABASE_URL: "", NODE_ENV: "test", ALNAWAA_DATA_DIR: temp,
+    PORT: String(port), HOST: "127.0.0.1"
+  }, stdio: ["ignore", "pipe", "pipe"]});
+  const exited = new Promise(resolve => child.once("exit", resolve));
+  try {
+    baseUrl = `http://127.0.0.1:${port}`;
+    await waitForHealth();
+    const unauthorized = await request("/api/bootstrap");
+    assert.equal(unauthorized.status, 401);
+    assert.ok(!JSON.stringify(unauthorized.payload).includes("cost-inspection-invoice"));
+    const session = await login(ADMIN_EMAIL, NEW_ADMIN_PASSWORD);
+    const result = await request("/api/bootstrap", {session});
+    assert.equal(result.status, 200);
+    const invoice = result.payload.sales.find(row => row.id === "cost-inspection-invoice");
+    assert.equal(invoice.items[0].unitCost, null);
+    assert.equal(invoice.total, 10);
+    assert.equal(invoice.remainingBalance, 10);
+    assert.equal(result.payload.financialCoverage.saleCosts, "unavailable");
+    assert.equal(result.payload.dashboardPeriodTotals.cogs, undefined);
+    assert.equal(result.payload.dashboardPeriodTotals.netProfit, undefined);
+    assert.ok(!JSON.stringify(result.payload).includes("private invalid historical literal"));
+    const statementPath = "/api/customers/cost-inspection-customer/statement";
+    const statement = await request(statementPath, {session});
+    assert.equal(statement.status, 200);
+    assert.equal(statement.payload.statement.totals.closingBalance, "10.000");
+    const pdf = await fetch(baseUrl + statementPath + ".pdf", {headers: {Cookie: session.cookie}});
+    assert.equal(pdf.status, 200);
+    assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString(), "%PDF-");
+    assert.equal((await request("/api/sales/cost-inspection-invoice/payments", {
+      method: "POST", session, body: {amount: 1, date: "2025-03-02"},
+    })).status, 409);
+    assert.equal((await request("/api/export", {session})).status, 409);
+    const {startChrome, chromeAvailable} = require("./helpers/headless-chrome");
+    await t.test("Chromium withholds cost in print and preserves recorded sales in CSV", {skip: !chromeAvailable}, async () => {
+      const browser = await startChrome();
+      try {
+        await browser.call("Page.navigate", {url: baseUrl});
+        await browser.wait("Boolean(document.getElementById('loginEmail'))");
+        await browser.evaluate(`document.getElementById('loginEmail').value=${JSON.stringify(ADMIN_EMAIL)};
+          document.getElementById('loginPassword').value=${JSON.stringify(NEW_ADMIN_PASSWORD)};
+          document.getElementById('loginForm').requestSubmit()`);
+        await browser.wait("!document.querySelector('#appShell').classList.contains('hidden')");
+        await browser.evaluate(`setView("reports"); window.print=()=>{window.costPrint=elements.printArea.textContent};
+          downloadText=(...args)=>{window.costCsv=args[1]}`);
+        await browser.evaluate("printReportView()");
+        assert.match(await browser.evaluate("window.costPrint"), /Gross profit\s*Not available/i);
+        await browser.evaluate('selectedInvoiceId="cost-inspection-invoice"; printSelectedInvoice("internal")');
+        assert.match(await browser.evaluate("window.costPrint"), /Gross profit\s*Not available/i);
+        assert.match(await browser.evaluate("window.costPrint"), /INSPECT-COST/);
+        await browser.evaluate("exportReportCsv()");
+        assert.match(await browser.evaluate("window.costCsv"), /INSPECT-COST/);
+        assert.doesNotMatch(await browser.evaluate("window.costCsv"), /private invalid|gross profit/i);
+      } finally { await browser.close(); }
+    });
+    assert.equal((await request("/api/logout", {method: "POST", session})).status, 200);
+    assert.equal(fs.readFileSync(file, "utf8"), bytes);
+  } finally {
+    baseUrl = oldUrl;
+    if (child.exitCode === null) child.kill("SIGTERM");
+    await exited;
+    fs.rmSync(temp, {recursive: true, force: true});
+  }
+});

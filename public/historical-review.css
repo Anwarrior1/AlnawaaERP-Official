@@ -1,0 +1,23 @@
+:root {
+  color-scheme: light;
+  font-family: system-ui, sans-serif;
+  color: #182522;
+  background: #f5f7f6;
+}
+
+main { max-width: 62rem; margin-inline: auto; padding: clamp(1rem, 3vw, 2rem); }
+h1 { font-size: 1.65rem; margin-block: 1.2rem .3rem; }
+h2 { font-size: 1.15rem; margin-block: 0 .8rem; }
+a { color: #155344; }
+nav { display: flex; flex-wrap: wrap; gap: 1rem; margin-block: 1.2rem; }
+article { padding: 1.1rem; border: 1px solid #cdd9d6; border-radius: .5rem; background: #fff; margin-block: .75rem; }
+dl { display: grid; grid-template-columns: minmax(7rem, 1fr) 3fr; gap: .45rem 1rem; }
+dt { font-weight: 600; }
+dd { margin: 0; overflow-wrap: anywhere; }
+form { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; margin-block-start: 1rem; }
+label:not([hidden]) { display: grid; gap: .3rem; }
+[hidden] { display: none; }
+input, select, button { color: inherit; font: inherit; min-height: 2.6rem; padding-inline: .65rem; }
+button { cursor: pointer; background: #155344; color: white; border: 0; border-radius: .3rem; }
+button:disabled { opacity: .55; cursor: default; }
+:focus-visible { outline: 2px solid #155344; outline-offset: 3px; }

@@ -7,13 +7,17 @@ const path = require("node:path");
 const vm = require("node:vm");
 const source = fs.readFileSync(path.join(__dirname, "../public/app.js"), "utf8");
 
-test("every customer card retains Edit, Debts and Delete without Print Receipt", () => {
+test("every client row retains Edit, Debts and Delete without Print Receipt", () => {
   const cards = { innerHTML: "", querySelectorAll: () => [] };
   const context = vm.createContext({
+    AlnawaaI18n:require("./helpers/localization-stub"),
     state: { customers: [{ id: "c1", name: "First" }, { id: "c2", name: "Second" }] },
     elements: { customerCards: cards }, getSearchTerm: () => "", customerBalances: () => [],
-    matchesSearch: () => true, customerSales: () => 0, formatMoney: String,
-    t: String, medicalRepName: () => "", entityCard: (customer, details, actions) => actions,
+    matchesSearch: () => true, customerSales: () => 0, financialValue: String,
+    t: String, medicalRepName: () => "", escapeHtml: String, ui: String,
+    canUseFeature: () => true, hasAnyPermission: (...permissions) => permissions.includes("manageCustomers"),
+    document: { getElementById: () => ({ hidden: false }) },
+    salesRowAction: (icon, label, attribute, id) => `<button ${attribute}="${id}">${label}</button>`,
   });
   vm.runInContext(source.slice(source.indexOf("function renderCustomers()"), source.indexOf("function renderMedicalReps()")), context);
   context.renderCustomers();

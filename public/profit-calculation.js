@@ -22,6 +22,8 @@ function presentProfitUnits(units) {
 }
 
 function calculateProfit(grossProfit, expenses = [], salaryPayments = []) {
+  expenses = expenses.filter(e => !e.voided && !e.assetRoutingPending && e.expenseRoute !== "ASSET_PENDING");
+  salaryPayments = salaryPayments.filter(s => !s.voided);
   const units = profitUnits;
   const text = (value) => String(value || "").trim().replace(/\s+/g, " ").toLowerCase();
   const used = new Set();

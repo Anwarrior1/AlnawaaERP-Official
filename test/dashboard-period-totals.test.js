@@ -33,5 +33,6 @@ test("server dashboard totals cover all active history through the existing cuto
     salaries: 7,
     withdrawals: 5,
     cogs: 35,
+    netProfit: -403,
   });
 });

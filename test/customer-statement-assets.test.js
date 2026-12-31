@@ -57,7 +57,7 @@ test("statement Cairo runtime fonts preserve both provided source files", () => 
 });
 
 test("built runtime renders the template PDF without any refs directory", async () => {
-  const deployment = fs.mkdtempSync("/private/tmp/alnawaa-statement-deployment-");
+  const deployment = fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(), "alnawaa-statement-deployment-"));
   try {
     for (const directory of ["lib", "scripts", "public/assets", "public/fonts"]) fs.mkdirSync(path.join(deployment, directory), { recursive: true });
     for (const file of ["customer-statement-template.js", "customer-statement-pdf.js", "customer-statement-pdf-text.js"]) {
